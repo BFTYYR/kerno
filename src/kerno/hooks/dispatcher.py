@@ -27,6 +27,8 @@ def main(argv=None) -> int:
         payload = fastjson.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
             return 0
+        if event in EVENTS:
+            _stamp(event)
         if event == "pre-tool":
             from kerno.hooks import pre_tool
             return pre_tool.handle(payload)
@@ -40,6 +42,20 @@ def main(argv=None) -> int:
     except Exception as exc:
         _breadcrumb(event, exc)
         return 0
+
+
+def _stamp(event: str) -> bool:
+    """``doctor`` shows when a hook last ran at all (the file's modification time). Cheap and best effort."""
+    try:
+        import os
+        from kerno import config
+        directory = config.home_str()
+        os.makedirs(directory, exist_ok=True)
+        with open(os.path.join(directory, "last_hook"), "w", encoding="ascii") as fh:
+            fh.write(event)
+        return True
+    except OSError:
+        return False
 
 
 def _breadcrumb(event, exc) -> bool:

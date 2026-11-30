@@ -1,6 +1,16 @@
 # Changelog
 
-## v1.0.0
+## v1.0.1
+
+- **Specs are per branch** (migration 9): a session only sees its own branch's specs (plus rows with no recorded branch); `spec list --all-branches`.
+- **Compaction nudge** state is per session (fallback: work tree + branch); the `kerno run` fail -> pass boundary no longer reaches other repositories.
+- **`session save <alias> [--note]`** now snapshots branch, `git status`, the active spec and the note (<= 2,500 characters, redacted).
+- **`kerno worktree-info`**; `/kerno-finish` never removes the desktop app's worktree.
+- **Provider capability matrix:** `thinking` is sent only where defined; Ollama needs no key, costs 0 and is not stopped by the paid-spend caps.
+- **Search** never raises on FTS5 syntax characters. **Symbols:** Go and Rust; junctions/symlinks, `target/` and minified bundles skipped.
+- **Maintenance:** old telemetry and session events are trimmed and the WAL truncated at SessionEnd and by `doctor --fix`.
+- **`budget`** covers commands (Kerno and others), agents and MCP server names. **`doctor`** reports duplicate, dead or drifted Kerno hooks (verdict `HOOK_DRIFT`) and `last_hook_seen_at`.
+
 
 - **`scout` hardening:** layered JSON extraction (leading `<think>` blocks, code fences, surrounding prose; broken JSON is never repaired), schema check, and at most ONE retry, with the cost fuse checked again. Bad replies, HTTP status and `finish_reason` are kept (redacted) in `~/.kerno/last_bad_reply.txt`.
 - **`eye` hardening:** real image sizes read with `struct` (PNG IHDR, JPEG SOF0-SOF3); the model is asked for a region and an optional percent box, never pixels; boxes are validated and clipped and pixel positions are removed from free text; explicit `low_contrast_text` check; WCAG ratios are stated to be out of scope.

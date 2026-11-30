@@ -115,28 +115,42 @@ def _dumps(state: dict) -> str:
         "edit" if state.get("kind") == "edit" else ("read" if state.get("kind") == "read" else "other"), int(state.get("seen", 0)))
 
 
-def _boundary_path() -> str:
+def scope_of(cwd) -> str:
+    """Work tree + branch: the fallback key when there is no session id, and the reach of a ``kerno run`` boundary."""
+    try:
+        from kerno import project
+        return project.resolve(cwd).id
+    except (OSError, ValueError):
+        return ""
+
+
+def _boundary_path(scope: str = "") -> str:
     from kerno import config
-    return os.path.join(config.home_str(), "pressure", "_boundary")
+    safe = "".join(ch if (ch.isascii() and (ch.isalnum() or ch in "-_")) else "_" for ch in scope)[:80]
+    return os.path.join(config.home_str(), "pressure", "_boundary" + ("." + safe if safe else ""))
 
 
-def mark_boundary() -> bool:
-    """Called by ``kerno run`` when a command went fail -> pass: a natural place to compact. Best effort."""
+def mark_boundary(scope: str = "") -> bool:
+    """Called by ``kerno run`` when a command went fail -> pass: a natural place to compact. ``scope`` limits it to one work tree + branch."""
     from kerno import platform_io
     import time
     try:
-        platform_io.atomic_write_text(_boundary_path(), "%d" % int(time.time() * 1000))
+        platform_io.atomic_write_text(_boundary_path(scope), "%d" % int(time.time() * 1000))
         return True
     except OSError:
         return False
 
 
-def _boundary_stamp() -> int:
+def _stamp_of(path: str) -> int:
     try:
-        with open(_boundary_path(), "rb") as fh:
+        with open(path, "rb") as fh:
             return int(fh.read().strip() or 0)
     except (OSError, ValueError):
         return 0
+
+
+def _boundary_stamp(scope: str = "") -> int:
+    return max(_stamp_of(_boundary_path()), _stamp_of(_boundary_path(scope)) if scope else 0)
 
 
 def forget(session_id) -> bool:
@@ -166,20 +180,24 @@ def _kind(tool) -> str:
 
 def advise(payload: dict):
     """One calm line at the right moment, else None. Never raises. See the module docstring for the phase-boundary rule."""
-    session_id = payload.get("session_id")
-    if not session_id:
-        return None
     observed = observed_tokens(payload)
     if not observed:
         return None
     window = window_tokens(observed)
     levels = thresholds_for(window)
     percent = observed * 100 / window
+    session_id = payload.get("session_id")
+    if session_id and percent < levels[0] - 10:
+        idle = _load(session_id)
+        if not idle.get("pending") and not idle.get("fired"):
+            return None                                    # hot path: no project lookup (it imports subprocess) far from any threshold
+    scope = scope_of(payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
+    session_id = session_id or ("wt-" + scope)
     state = _load(session_id)
     same = state.get("window") == window
     fired = [t for t in state.get("fired", []) if isinstance(t, int)] if same else []
     if percent < REARM_BELOW and (fired or state.get("pending")):
-        _save(session_id, {"window": window, "fired": [], "pending": 0, "reads": 0, "kind": "other", "seen": _boundary_stamp()})
+        _save(session_id, {"window": window, "fired": [], "pending": 0, "reads": 0, "kind": "other", "seen": _boundary_stamp(scope)})
         return None
     if percent < levels[0] - 10 and not state.get("pending"):
         return None                                        # far from any threshold: no tracking, no file write on the hot path
@@ -187,7 +205,7 @@ def advise(payload: dict):
     reads = int(state.get("reads", 0)) if same else 0
     previous = state.get("kind") if same else "other"
     boundary = kind == "edit" and previous != "edit" and reads >= EXPLORATION_STREAK
-    stamp = _boundary_stamp()
+    stamp = _boundary_stamp(scope)
     if stamp and stamp != int(state.get("seen", 0)) and same:
         boundary = True
     reads = reads + 1 if kind == "read" else (reads if kind == "other" else 0)

@@ -234,3 +234,12 @@ Güncelleme 2: ikinci canlı koşuda `critique`, `scout`, `eye` üçü de geçti
 Dürüst sınırlar: (1) CI hiç koşmadı (push yok); Linux/macOS doğrulanmadı, yerelde yalnız Python 3.12 var. (2) Serbest metindeki piksel temizliği desen
 tabanlıdır: alışılmadık bir yazım kaçabilir; yapılandırılmış `bbox_pct` ise deterministik olarak 0-100'e kırpılır. (3) YAYINDA yalnız `release/v1.0.0` dalı
 gönderilmeli; `v1.0.0` etiketi ve `main` eski özel geçmişi taşır.
+
+## 19. v1.0.1: üretim zırhlama (30 Kasım 2026; yalnız hermetik testler ve salt-okunur kontroller, canlı LLM yok)
+
+Dal izolasyonlu spek (migrasyon 9), oturum/dal bazlı sıkıştırma durumu, `session save` anlık görüntüsü, `worktree-info`, sağlayıcı yetenek matrisi,
+güvenli FTS5, Go/Rust sembolleri, günlük budaması + WAL, tam-yığın `budget`, çift/ölü/kaymış kanca tespiti ve onarımı.
+
+Sınırlar: (1) dalı kaydedilmemiş eski spekler her dalda geri düşüş olarak görünür; dalın kendi aktif speki varsa o öne geçer. (2) Anlık görüntü budanmayan
+`session_notes` tablosunda tutulur, `session_events` yalnız arama içindir. (3) openai/openrouter/ollama yalnız sahte sunucuyla denendi.
+(4) Eski kök testleri artık yalıtılmış bir kullanıcı klasörüyle koşar; bir `Path.home` yaması yeni modülü hedefler. Hiçbir doğrulama gevşetilmedi.

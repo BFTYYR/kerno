@@ -63,8 +63,8 @@ def _signatures(root: str, files) -> str:
 def run(base: str = "HEAD", slug: str = "", root=None) -> dict:
     settings = client.Settings().require()
     root = root or context.repo_root()
-    repo_id = project.resolve(root).repo_id
-    spec = specs.get(repo_id, slug) if slug else specs.active(repo_id)
+    owner = project.resolve(root)
+    spec = specs.get(owner.repo_id, slug, branch=owner.branch) if slug else specs.active(owner.repo_id, branch=owner.branch)
     if slug and spec is None:
         raise client.LLMError("no spec named %r in this repository" % slug)
     diff, files, withheld = collect_diff(root, base)

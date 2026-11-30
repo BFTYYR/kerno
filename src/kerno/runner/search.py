@@ -6,20 +6,13 @@ as "not found" (its existence is not revealed). ``project=None`` is the explicit
 
 from __future__ import annotations
 
-import re
 from typing import Optional
 
 from kerno import db
-from kerno.runner import store
+from kerno.runner import ftsq, store
 
 MAX_OUT = 4000
 LINE_CAP = 220
-_TOKEN = re.compile(r"[\w.\-/:]+", re.UNICODE)
-
-
-def _fts_expression(term: str, joiner: str) -> str:
-    tokens = [t.replace('"', "") for t in _TOKEN.findall(term)]
-    return (" %s " % joiner).join('"%s"' % t for t in tokens if t)
 
 
 def _cap(text: str, limit: int) -> str:
@@ -34,24 +27,23 @@ def _run_visible(conn, run_id: int, project: Optional[str]) -> bool:
     return row is not None and (project is None or row[0] == project)
 
 
-def _search(conn, expression: str, run_id: Optional[int], limit: int, project: Optional[str]):
+def _search(conn, term: str, run_id: Optional[int], limit: int, project: Optional[str]):
     sql = ("SELECT c.run_id, c.line_start, c.content FROM output_chunks_fts f JOIN output_chunks c ON c.id = f.rowid "
            "WHERE output_chunks_fts MATCH ?")
-    args = [expression]
+    extra = []
     if run_id is not None:
         sql += " AND c.run_id = ?"
-        args.append(run_id)
+        extra.append(run_id)
     if project is not None:
         sql += " AND c.run_id IN (SELECT id FROM command_runs WHERE project_id = ?)"
-        args.append(project)
+        extra.append(project)
     sql += " ORDER BY bm25(output_chunks_fts) LIMIT ?"
-    args.append(limit)
-    return conn.execute(sql, args).fetchall()
+    return ftsq.search(conn, sql, term, lambda expression: [expression] + extra + [limit])
 
 
 def query(term: str, run_id: Optional[int] = None, limit: int = 15, max_chars: int = MAX_OUT, path: Optional[str] = None,
           project: Optional[str] = None) -> str:
-    tokens = [t.lower() for t in _TOKEN.findall(term)]
+    tokens = [t.lower() for t in ftsq.tokens(term)]
     if not tokens:
         return "kerno query: empty search term."
     conn = db.connect(path)
@@ -59,8 +51,7 @@ def query(term: str, run_id: Optional[int] = None, limit: int = 15, max_chars: i
         if run_id is not None and not _run_visible(conn, run_id, project):
             return "kerno query: run #%d not found in this project (only the last %d runs are kept; --all-projects searches every project)." % (
                 run_id, store.KEEP_RUNS)
-        rows = (_search(conn, _fts_expression(term, "AND"), run_id, limit, project)
-                or _search(conn, _fts_expression(term, "OR"), run_id, limit, project))
+        rows = _search(conn, term, run_id, limit, project)
     finally:
         conn.close()
     if not rows:

@@ -1,7 +1,8 @@
 """``kerno budget [--target DIR] [--window 200000|1000000] [--json]``: what a new chat pays before the first message. Read-only.
 
 ``bytes`` is the size on disk; ``boot`` is the part loaded at session start. Memory files and rules load whole; slash commands and skills put only
-their name and description in context. Tokens are bytes/4, an ESTIMATE. MCP tool schemas cannot be measured from configuration: servers are only counted.
+their name and description in context, as do agents. Tokens are bytes/4, an ESTIMATE. MCP tool schemas cannot be measured from configuration: servers are
+only named and counted, from ``.mcp.json``, ``~/.claude.json`` and settings files; every string VALUE is discarded while parsing (no env, token or key is kept).
 """
 
 from __future__ import annotations
@@ -59,21 +60,41 @@ def _files(*paths: Path) -> List[Path]:
     return [p for p in paths if p.is_file()]
 
 
+def _names_only(pairs):
+    """``json`` object hook: keep keys and structure, drop every value that is not a container."""
+    return {key: value if isinstance(value, dict) else None for key, value in pairs}
+
+
 def _mcp_servers(root: Path, home: Path) -> List[str]:
     names = set()
     real = os.path.normcase(os.path.realpath(root))
     for path in audit.mcp_files(root, home):
         try:
-            data = json.loads(path.read_bytes().decode("utf-8-sig", errors="replace") or "{}")
+            data = json.loads(path.read_bytes().decode("utf-8-sig", errors="replace") or "{}", object_pairs_hook=_names_only)
         except (ValueError, OSError):
             continue
         if not isinstance(data, dict):
             continue
-        scopes = [data] + [v for k, v in (data.get("projects") or {}).items() if isinstance(v, dict) and os.path.normcase(os.path.realpath(k)) == real]
+        projects = data.get("projects") or {}
+        scopes = [data] + [v for k, v in projects.items() if isinstance(v, dict) and os.path.normcase(os.path.realpath(k)) == real]
         for scope in scopes:
             if isinstance(scope.get("mcpServers"), dict):
-                names.update(scope["mcpServers"])
+                names.update(str(name)[:60] for name in scope["mcpServers"])
     return sorted(names)
+
+
+def _is_kerno_command(path: Path) -> bool:
+    try:
+        return path.name.startswith("kerno-") and b"kerno-managed" in path.read_bytes()[:600]
+    except OSError:
+        return False
+
+
+def _commands(folder: Path):
+    """(Kerno's own, everyone else's) command files."""
+    files = _md(folder)
+    mine = [p for p in files if _is_kerno_command(p)]
+    return mine, [p for p in files if p not in mine]
 
 
 def _capsule_text(root: Path) -> str:
@@ -90,14 +111,20 @@ def run(target: Optional[str] = None, window: int = 200_000, home: Optional[str]
     claude, user = root / ".claude", home_dir / ".claude"
     same = os.path.normcase(os.path.realpath(root)) == os.path.normcase(os.path.realpath(home_dir))
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
+    project_kerno, project_other = ([], []) if same else _commands(claude / "commands")
+    user_kerno, user_other = _commands(user / "commands")
     rows = [
         _group("project CLAUDE.md", _files(root / "CLAUDE.md", root / "CLAUDE.local.md", claude / "CLAUDE.md")),
         _group("user CLAUDE.md", [] if same else _files(user / "CLAUDE.md")),
         _group("auto memory index", _files(user / "projects" / slug / "memory" / "MEMORY.md")),
         _group("project .claude/rules", [] if same else _md(claude / "rules")),
         _group("user ~/.claude/rules", _md(user / "rules")),
-        _group("project commands", [] if same else _md(claude / "commands"), lazy=True),
-        _group("user commands", _md(user / "commands"), lazy=True),
+        _group("project commands", project_other, lazy=True),
+        _group("project commands (Kerno)", project_kerno, lazy=True),
+        _group("user commands", user_other, lazy=True),
+        _group("user commands (Kerno)", user_kerno, lazy=True),
+        _group("project .claude/agents", [] if same else _md(claude / "agents"), lazy=True),
+        _group("user ~/.claude/agents", _md(user / "agents"), lazy=True),
         _group("project skills", [] if same else _md(claude / "skills", "*/SKILL.md"), lazy=True),
         _group("user skills", _md(user / "skills", "*/SKILL.md"), lazy=True),
     ]

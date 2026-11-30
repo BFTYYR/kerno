@@ -21,8 +21,19 @@ from kerno import config, db, envfile, platform_io, project
 from kerno.llm import pricing
 from kerno.shield import redactor
 
-PROVIDERS = {"deepseek": ("https://api.deepseek.com", "DEEPSEEK_API_KEY"), "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
-             "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"), "ollama": ("http://127.0.0.1:11434/v1", "")}
+# The capability contract: what each provider may be sent and what it costs. ``off`` never opens a connection.
+def _capability(base_url, key_name, *, thinking=False, vision=True, local_free=False, json_mode=False):
+    return {"base_url": base_url, "key_name": key_name, "supports_thinking": thinking, "supports_vision": vision, "requires_api_key": bool(key_name),
+            "is_local_free": local_free, "supports_json_mode": json_mode}
+
+
+PROVIDER_CAPABILITIES = {
+    "deepseek": _capability("https://api.deepseek.com", "DEEPSEEK_API_KEY", thinking=True, json_mode=True),
+    "openai": _capability("https://api.openai.com/v1", "OPENAI_API_KEY", json_mode=True),
+    "openrouter": _capability("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    "ollama": _capability("http://127.0.0.1:11434/v1/chat/completions", "", local_free=True),
+    "off": _capability("", "", vision=False),
+}
 TIMEOUT = 45
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 DAILY_CAP = 0.08
@@ -60,10 +71,11 @@ class Settings:
 
         provider = value("KERNO_LLM_PROVIDER").lower() or ("deepseek" if value("DEEPSEEK_API_KEY") else "off")
         self.provider = provider
-        base, key_name = PROVIDERS.get(provider, ("", ""))
+        self.capabilities = PROVIDER_CAPABILITIES.get(provider, PROVIDER_CAPABILITIES["off"])
+        key_name = self.capabilities["key_name"]
         self.key_name = key_name
         self.key = value(key_name) if key_name else ""
-        self.base_url = (value("KERNO_LLM_BASE_URL") or base).rstrip("/")
+        self.base_url = (value("KERNO_LLM_BASE_URL") or self.capabilities["base_url"]).rstrip("/")
         fallback = "deepseek-flash" if provider == "deepseek" else ""
         self.model = value("KERNO_LLM_MODEL") or fallback
         self.vision_model = value("KERNO_LLM_VISION_MODEL") or fallback or self.model
@@ -71,6 +83,15 @@ class Settings:
         self.daily_cap = self._number(value("KERNO_LLM_DAILY_CAP_USD"), DAILY_CAP)
         self.monthly_cap = self._number(value("KERNO_LLM_MONTHLY_CAP_USD"), MONTHLY_CAP)
         self.max_input = int(self._number(value("KERNO_LLM_MAX_INPUT_CHARS"), MAX_INPUT_CHARS))
+
+    @property
+    def endpoint(self) -> str:
+        return self.base_url if self.base_url.endswith("/chat/completions") else self.base_url + "/chat/completions"
+
+    @property
+    def free(self) -> bool:
+        """A model on this machine: no key, no cost, so the paid-spend fuse does not apply."""
+        return self.capabilities["is_local_free"] and urlsplit(self.base_url).hostname in LOOPBACK
 
     @staticmethod
     def _number(text: str, default: float) -> float:
@@ -85,7 +106,7 @@ class Settings:
         hint = "set KERNO_LLM_PROVIDER=deepseek and DEEPSEEK_API_KEY=... in ~/.kerno/.env (see .env.example); the Kerno core works without it."
         if self.provider == "off":
             raise NotConfigured("LLM specialists are off: " + hint)
-        if self.provider not in PROVIDERS:
+        if self.provider not in PROVIDER_CAPABILITIES:
             raise NotConfigured("unknown KERNO_LLM_PROVIDER %r (deepseek|openai|openrouter|ollama|off)" % self.provider)
         if self.key_name and not self.key:
             raise NotConfigured("%s is missing: add %s=... to ~/.kerno/.env (see .env.example)." % (self.key_name, self.key_name))
@@ -136,7 +157,7 @@ def _reserve(settings: Settings, specialist: str, model: str, reserve_usd: float
         conn.execute("BEGIN IMMEDIATE")
         try:
             today, monthly = spent(conn, time.strftime("%Y-%m-%d", time.gmtime(now)), time.strftime("%Y-%m", time.gmtime(now)))
-            over = "daily" if today >= settings.daily_cap else ("monthly" if monthly >= settings.monthly_cap else "")
+            over = "" if settings.free else "daily" if today >= settings.daily_cap else ("monthly" if monthly >= settings.monthly_cap else "")
             row = _insert(conn, settings, specialist, model, 0.0 if over else reserve_usd, "capped" if over else "pending", now)
             conn.execute("COMMIT")
         except Exception:
@@ -244,6 +265,8 @@ def chat(specialist: str, system: str, context: str, task: str, *, images=(), th
     "http_status"}."""
     settings = (settings or Settings()).require()
     model = settings.vision_model if images else settings.model
+    if images and not settings.capabilities["supports_vision"]:
+        raise LLMError("provider %s does not accept images" % settings.provider)
     context, task = redactor.redact(context), redactor.redact(task)
     room = settings.max_input - len(system) - len(task)
     if room < 0:
@@ -255,16 +278,16 @@ def chat(specialist: str, system: str, context: str, task: str, *, images=(), th
     content = [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": url}} for url in images] if images else text
     body = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}], "max_tokens": max_tokens, "stream": False}
     think = {"on": True, "off": False}.get(settings.thinking, thinking)
-    if settings.provider == "deepseek":
+    if settings.capabilities["supports_thinking"]:        # never sent to a provider that does not define it
         body["thinking"] = {"type": "enabled" if think else "disabled"}
-    if settings.provider in ("deepseek", "openai"):
+    if settings.capabilities["supports_json_mode"]:
         body["response_format"] = {"type": "json_object"}
     reserve = pricing.cost(settings.provider, model, 0, (len(system) + len(text)) // 3 + 1500 * len(images), max_tokens)
     row = _reserve(settings, specialist, model, reserve)
     headers = {"Content-Type": "application/json", "User-Agent": "kerno"}
     if settings.key:
         headers["Authorization"] = "Bearer " + settings.key
-    url = settings.base_url + "/chat/completions"
+    url = settings.endpoint
     started = time.perf_counter()
     try:
         request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")

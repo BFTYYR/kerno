@@ -51,6 +51,11 @@ class Env(unittest.TestCase):
         self._old = os.environ.get("KERNO_HOME")
         os.environ["KERNO_HOME"] = self.home
         project._CACHE.clear()
+        self.user_home = os.path.join(self.tmp, "user_home")        # subprocesses must not read the real ~/.claude of whoever runs the tests
+        os.makedirs(self.user_home)
+
+    def environ(self):
+        return dict(os.environ, KERNO_HOME=self.home, HOME=self.user_home, USERPROFILE=self.user_home)
 
     def tearDown(self):
         if self._old is None:
@@ -62,10 +67,10 @@ class Env(unittest.TestCase):
 
     def hook(self, event, payload, cwd=None):
         return subprocess.run([sys.executable, "-I", "-S", ENTRY, event], input=json.dumps(payload).encode("utf-8"), capture_output=True,
-                              env=dict(os.environ, KERNO_HOME=self.home), cwd=cwd or self.tmp, timeout=60)
+                              env=self.environ(), cwd=cwd or self.tmp, timeout=60)
 
     def kerno(self, *args, cwd=None):
-        return subprocess.run([sys.executable, "-I", "-S", CLI, *args], capture_output=True, env=dict(os.environ, KERNO_HOME=self.home), cwd=cwd or self.tmp, timeout=300)
+        return subprocess.run([sys.executable, "-I", "-S", CLI, *args], capture_output=True, env=self.environ(), cwd=cwd or self.tmp, timeout=300)
 
 
 class InstinctEvidenceTest(Env):

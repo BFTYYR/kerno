@@ -280,7 +280,7 @@ def _first_error_line(conn, run_id: int) -> str:
     return ""
 
 
-def after_run(owner: str, run_id: int, command_norm: str, exit_code: Optional[int], path: Optional[str] = None) -> Optional[dict]:
+def after_run(owner: str, run_id: int, command_norm: str, exit_code: Optional[int], path: Optional[str] = None, scope: str = "") -> Optional[dict]:
     """Called by ``kerno run`` after every stored run. Records a ``candidate`` ONLY for fail -> pass of the same normalized command in the same project."""
     if exit_code != 0 or not command_norm:
         return None
@@ -294,7 +294,7 @@ def after_run(owner: str, run_id: int, command_norm: str, exit_code: Optional[in
             if prev is None or prev[1] is None or prev[1] == 0 or prev[1] in IGNORED_EXITS:
                 return None
             from kerno import pressure
-            pressure.mark_boundary()                     # fail -> pass: a natural place for the context-pressure nudge
+            pressure.mark_boundary(scope)                # fail -> pass: a natural place for the context-pressure nudge
             first_error = _first_error_line(conn, prev[0])
             shown = command_norm[:90] + ("..." if len(command_norm) > 90 else "")
             rule = "`%s` is a gate in this project: it failed before and passed after a fix. Run it before calling work done." % shown

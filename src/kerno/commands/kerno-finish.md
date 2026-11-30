@@ -9,7 +9,7 @@ argument-hint: ""
 {{KERNO}} verify
 ```
 
-**Where am I?** Run `git rev-parse --git-common-dir --git-dir` and `git branch --show-current`. If the two directories differ, or the path contains `.claude/worktrees/`, the desktop app already made a worktree for this chat: **never create another worktree inside it**, and do not delete this one.
+**Where am I?** Run `{{KERNO}} worktree-info`. If `is_pc_app_worktree` is true, the desktop app made this worktree for this chat: **never remove it (not even on Discard) and never create another one inside it**. Remove any other worktree only when `safe_to_remove` is true.
 
 Close the spec if its work is done (`{{KERNO}} spec close <slug>`), then offer exactly these four and wait:
 

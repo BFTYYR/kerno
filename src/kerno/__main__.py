@@ -7,7 +7,8 @@
   kerno query --scope events "<term>"                                 past PreCompact/SessionEnd/notes of THIS repository (BM25)
   kerno map [--scope DIR] [--max-chars N]                             compact map of files and top-level symbols (<= 3500 chars)
   kerno sym <name or words> [--limit N]                               where a function/class lives: path, lines, signature, call sites
-  kerno session save|load|list|delete <alias>                         short per-repository notes for parallel work
+  kerno session save|load|list|delete <alias> [--note ...]            snapshot of branch, status, spec and note for parallel work
+  kerno worktree-info [--json]                                        is this a work tree, whose, and is it safe to remove
   kerno instinct add|list|approve|reject|archive|promote|export   evidence-based rules (see: kerno instinct --help)
   kerno spec save|list|show|close <slug>                              the agreed "what we are building"; the active one reaches new sessions
   kerno verify [--scope PATH] [--json] [--changed] [--base REF]       5-phase deterministic gate, exit 1 on any FAIL
@@ -140,6 +141,9 @@ def main(argv=None) -> int:
     if cmd in ("scout", "critique", "eye", "distill"):
         from kerno.llm import cli as llm_cli
         return llm_cli.main(cmd, argv[1:])
+    if cmd == "worktree-info":
+        from kerno import worktree
+        return worktree.main(argv[1:])
     if cmd == "spec":
         from kerno.memory import specs
         return specs.main(argv[1:])

@@ -1,62 +1,35 @@
 """``kerno doctor --fix [--dry-run]``: the only part of doctor that writes. Four narrow repairs, nothing else:
 
-1. a Kerno hook whose interpreter or script path no longer exists is rewritten (that handler only; backup first);
+1. Kerno's own hooks are repaired: dead interpreter or script path, version drift, duplicate registrations (see ``kerno.hookaudit``; backup first);
 2. candidate instincts that were never confirmed (confidence still at the candidate value) and have been idle for 90+ days are archived;
 3. stored command runs beyond the newest ``store.KEEP_RUNS`` are pruned;
-4. SQLite ``PRAGMA wal_checkpoint(TRUNCATE)``.
+4. ``db.checkpoint_and_prune``: trim old telemetry and session events, then truncate the WAL.
 """
 
 from __future__ import annotations
 
-import os
-import re
 import time
-from pathlib import Path
 from typing import Dict, List, Optional
 
-from kerno import config, db, hookconfig, installer, platform_io
+from kerno import config, db, hookaudit, installer, platform_io
 from kerno.instincts import engine
 from kerno.runner import store
 
 IDLE_DAYS = 90
-_QUOTED = re.compile(r'"([^"]+)"')
-_EVENT_ARGS = {"SessionStart": "session-start", "PreToolUse": "pre-tool", "PostToolUse": "post-tool", "PreCompact": "pre-compact", "SessionEnd": "session-end"}
-
-
-def _broken(command: str) -> bool:
-    return any(("/" in p or "\\" in p) and not os.path.exists(os.path.expandvars(p)) for p in _QUOTED.findall(command))
 
 
 def repair_hooks(target: Optional[str], dry_run: bool) -> List[str]:
-    done: List[str] = []
-    seen = set()
-    for base in (Path(target).expanduser() if target else Path.cwd(), Path.home()):
-        for local in (False, True):
-            path = installer.settings_path("project", str(base), local)
-            if not path.exists() or str(path.resolve()) in seen:
-                continue
-            seen.add(str(path.resolve()))
-            try:
-                settings, newline = installer.load(path)
-            except installer.InstallError as exc:
-                done.append("(skipped) %s" % exc)
-                continue
-            changed = []
-            hooks = settings.get("hooks")
-            for event, groups in (hooks.items() if isinstance(hooks, dict) else []):
-                for group in groups if isinstance(groups, list) else []:
-                    for handler in (group.get("hooks") or []) if isinstance(group, dict) else []:
-                        if event not in _EVENT_ARGS or not installer.is_kerno(handler) or not _broken(str(handler.get("command", ""))):
-                            continue
-                        old = str(handler["command"])
-                        profile = next((p for p in ("minimal", "strict") if "--profile=" + p in old), None)
-                        handler["command"] = hookconfig.hook_command(_EVENT_ARGS[event], profile=profile)
-                        changed.append(event)
-            if changed:
-                if not dry_run:
-                    installer._backup(path)
-                    platform_io.atomic_write_bytes(path, installer._serialize(settings, newline))
-                done.append("hook path(s) in %s: %s" % (path, ", ".join(changed)))
+    """One line per settings file that has (or had) a repairable problem."""
+    issues, changed = hookaudit.inspect(target, apply=True)
+    if not dry_run:
+        for path, (settings, newline) in changed.items():
+            installer._backup(path)
+            platform_io.atomic_write_bytes(path, installer._serialize(settings, newline))
+    done = []
+    for path in changed:
+        mine = [i for i in issues if i["file"] == str(path)]
+        done.append("hook(s) in %s: %s" % (path, "; ".join(sorted({"%s %s" % (i["kind"], i["event"]) for i in mine}))))
+    done += ["(skipped) %s" % i["detail"] for i in issues if i["kind"] == "UNREADABLE"]
     return done
 
 
@@ -88,7 +61,9 @@ def fix(target: Optional[str] = None, dry_run: bool = False, now: Optional[float
             conn.execute("ROLLBACK")
             raise
         report["pruned_runs"] = total - conn.execute("SELECT COUNT(*) FROM command_runs").fetchone()[0]
-        busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        trimmed = db.checkpoint_and_prune(conn, now)
+        report["trimmed"] = {k: v for k, v in trimmed.items() if k != "wal_busy"}
+        busy = trimmed["wal_busy"]
         report["wal_checkpoint"] = "busy (another process holds the database; run it again later)" if busy else "done"
     finally:
         conn.close()
@@ -98,7 +73,7 @@ def fix(target: Optional[str] = None, dry_run: bool = False, now: Optional[float
 def render(report: Dict) -> str:
     would = "would " if report["dry_run"] else ""
     lines = ["kerno doctor --fix%s" % (" --dry-run (nothing written)" if report["dry_run"] else "")]
-    lines += ["  %srepair %s" % (would, item) for item in report["hooks"]] or ["  hooks: every Kerno hook path exists"]
+    lines += ["  %srepair %s" % (would, item) for item in report["hooks"]] or ["  hooks: no dead path, drift or duplicate"]
     ids = ", ".join("#%d" % i for i in report["archived"][:20])
     lines.append("  %sarchive %d stale candidate instinct(s)%s" % (would, len(report["archived"]), ": " + ids if ids else ""))
     lines.append("  %sprune %d stored command run(s) beyond the newest %d" % (would, report["pruned_runs"], store.KEEP_RUNS))

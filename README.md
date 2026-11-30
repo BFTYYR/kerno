@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.0.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.0.1.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -33,10 +33,11 @@ python bin/kerno_cli.py doctor
 | **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE`, before `git push --tags/--all/--mirror` or pushing a tag, and before editing linter or gate configs; refuses a blind `Read` of files over 40 KB. Never rewrites a command. |
 | **Fold / unfold** (`PostToolUse`, `kerno query`) | Long `Bash` output is replaced after it ran: secrets masked, exit code and critical lines kept; the header names the command that brings hidden lines back (SQLite FTS5). |
 | **`kerno run -- <cmd>`** | Folds inside the command and keeps the real exit code, including for failing commands. |
-| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, notes, a calm context-pressure nudge. `/clear` gets nothing. |
-| **Symbols** (`kerno map`, `kerno sym`) | A repository map (<= 3,500 characters) and "where is this defined". Never executes code. |
+| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, `kerno session save/load` snapshots, a calm context-pressure nudge per session. `/clear` gets nothing. |
+| **Symbols** (`kerno map`, `kerno sym`) | A repository map (<= 3,500 characters) and "where is this defined" for Python, JS/TS, Go and Rust. Skips junctions, build folders and minified bundles. Never executes code. |
 | **Instincts** | A rule becomes a candidate only on evidence (fail, then pass). Nothing reaches the model until you approve it. |
-| **Spec capsules** (`kerno spec`) | The agreed goal survives compaction and new chats as one block (<= 450 characters). |
+| **Spec capsules** (`kerno spec`) | The agreed goal of THIS branch survives compaction and new chats as one block (<= 450 characters); parallel worktrees do not see each other's. |
+| **`kerno worktree-info`** | Which work tree, which branch, how dirty, and whether it is safe to remove. |
 | **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff. A missing tool is an explicit SKIP, never a silent PASS. |
 | **`kerno audit` / `kerno budget`** | Read-only security score of the agent configuration (never prints secret values); what every new chat costs before the first message. |
 | **`kerno doctor [--fix]`** | Hook errors, estimated Net-ROI, dead weight, conflicting hooks, LLM spend; `--fix` does four narrow repairs. |
@@ -88,7 +89,7 @@ Behaviour with a live agent (blocking, folding, memory, symbols) was checked wit
 ## Optional LLM specialists
 
 The core is offline and free. To enable these, copy `.env.example` to `~/.kerno/.env`, set `KERNO_LLM_PROVIDER=deepseek` and `DEEPSEEK_API_KEY`
-(`openai`, `openrouter` and `ollama` are accepted but have not been tried live).
+(`openai`, `openrouter` and `ollama` are accepted but have only been tested against a mock server; `thinking` is sent to DeepSeek only, and a local Ollama needs no key and costs nothing).
 
 ```
 kerno scout "where is ownership of an order checked?"      # file:line dossier, <= 3,000 characters
@@ -133,6 +134,7 @@ capsules are keyed by worktree and branch.
 - The slash commands are instructions to the model, not enforcement: `/kerno-plan` asks it not to edit, nothing locks the files.
 - `verify --changed` runs no types and no tests.
 - The shield sees only the agent's `Bash` tool calls: commands you type yourself (or other shell tools) are not gated.
+- Go and Rust symbols come from line-based patterns, not a parser: unusual formatting is missed.
 - The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.
 - LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
 - Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.

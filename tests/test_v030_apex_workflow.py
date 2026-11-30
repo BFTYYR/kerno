@@ -13,7 +13,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from kerno import audit, budget, db, doctor_fix, hookconfig, installer, project, rules  # noqa: E402
+from kerno import audit, budget, db, doctor_fix, hookaudit, hookconfig, installer, project, rules  # noqa: E402
 from kerno.instincts import engine  # noqa: E402
 from kerno.memory import capsule, specs  # noqa: E402
 from kerno.runner import store  # noqa: E402
@@ -139,7 +139,7 @@ class DoctorFixTest(Env):
         with open(settings, "rb") as fh:
             before = fh.read()
         before_state = self.state()
-        with mock.patch.object(doctor_fix.Path, "home", return_value=doctor_fix.Path(self.tmp) / "nohome"):
+        with mock.patch.object(hookaudit.Path, "home", return_value=hookaudit.Path(self.tmp) / "nohome"):
             dry = doctor_fix.fix(proj, dry_run=True)
             self.assertEqual((len(dry["hooks"]), len(dry["archived"]), dry["pruned_runs"]), (1, 1, 60 - store.KEEP_RUNS))
             with open(settings, "rb") as fh:

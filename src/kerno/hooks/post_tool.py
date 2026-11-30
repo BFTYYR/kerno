@@ -46,7 +46,7 @@ def _exit_code_line(text: str) -> str:
 def _is_kerno_command(command: str) -> bool:
     """``kerno run`` / ``kerno query`` output is already folded (and capped): never fold it again."""
     low = command.lower()
-    return ("kerno" in low) and any(mark in low for mark in (" query", " run ", " run--", " search", " map", " sym ", " doctor", " spec ", " audit", " budget", " rules ", " scout", " critique", " eye ", " distill"))
+    return ("kerno" in low) and any(mark in low for mark in (" query", " run ", " run--", " search", " map", " sym ", " doctor", " spec ", " audit", " budget", " rules ", " scout", " critique", " eye ", " distill", " worktree-info", " session "))
 
 
 def _read_persisted(path):
@@ -193,7 +193,8 @@ def _grep_hint(payload: dict):
             return None                       # a narrowed search is fine
         if not (3 <= len(pattern) <= 60 and pattern.replace("_", "a").isalnum()):
             return None                       # only a plain identifier is something `sym` answers
-        session = "".join(ch for ch in str(payload.get("session_id") or "none") if ch.isalnum() or ch in "-_")[:80]
+        from kerno import pressure
+        session = "".join(ch for ch in str(payload.get("session_id") or ("wt-" + pressure.scope_of(cwd or None))) if ch.isalnum() or ch in "-_")[:80]
         state = os.path.join(config.home_str(), "pressure", session + ".grep")
         try:
             with open(state, "rb") as fh:

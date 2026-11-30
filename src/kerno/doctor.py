@@ -161,8 +161,19 @@ def scan_settings(target: Optional[str]) -> List[Dict]:
     return results
 
 
+def last_hook_seen_at() -> Optional[str]:
+    try:
+        stamp = (Path(config.home_str()) / "last_hook").stat().st_mtime
+    except OSError:
+        return None
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+
+
 def collect(target: Optional[str] = None) -> Dict:
     report = {"health": health(), "roi": roi(), "latency": latency(), "dead_weight": dead_weight(), "settings": scan_settings(target)}
+    from kerno import hookaudit
+    report["hook_issues"] = hookaudit.inspect(target)[0]
+    report["last_hook_seen_at"] = last_hook_seen_at()
     conflicts = [c for s in report["settings"] for c in s["conflicts"]]
     report["conflict_count"] = len(conflicts)
     report["warnings"] = ["KERNO_DISABLED: unknown component name %r (valid: %s)" % (n, ", ".join(config.COMPONENTS)) for n in config.unknown_disabled()]
@@ -172,7 +183,7 @@ def collect(target: Optional[str] = None) -> Dict:
         report["llm"] = client.budget_report()
     except Exception as exc:
         report["llm"] = {"error": type(exc).__name__}
-    report["verdict"] = "RED" if report["health"]["status"] == "RED" else ("CONFLICT" if conflicts else "GREEN")
+    report["verdict"] = "RED" if report["health"]["status"] == "RED" else ("HOOK_DRIFT" if report["hook_issues"] else ("CONFLICT" if conflicts else "GREEN"))
     return report
 
 
@@ -182,6 +193,7 @@ def render(report: Dict) -> str:
     lines.append("HEALTH   %s  hook errors in the last 24 h: %d  (%s)" % (h["status"], h["errors_24h"], h["log"]))
     for line in h["last"]:
         lines.append("           " + line)
+    lines.append("         last_hook_seen_at: %s" % (report.get("last_hook_seen_at") or "never (no hook has run since 1.0.1)"))
     r = report["roi"]
     lines += ["", "NET-ROI (tokens = bytes/4, an estimate)"]
     if not r["available"]:
@@ -222,6 +234,8 @@ def render(report: Dict) -> str:
         lines.append("  today ~$%.4f of $%.2f (left $%.4f) | month ~$%.4f of $%.2f (left $%.4f)" % (
             llm["today_usd"], llm["daily_cap_usd"], llm["daily_left_usd"], llm["month_usd"], llm["monthly_cap_usd"], llm["monthly_left_usd"]))
         lines.append("  calls: %d | stopped by cap: %d | average cache hit: %.1f%%" % (llm["calls"], llm["capped"], llm["cache_hit_pct"]))
+    for issue in report.get("hook_issues") or []:
+        lines.append("  %s %s: %s (%s)  -> kerno doctor --fix" % (issue["kind"], issue["event"], issue["detail"], issue["file"]))
     if report.get("disabled"):
         lines += ["", "DISABLED (KERNO_DISABLED): " + ", ".join(report["disabled"])]
     for warning in report.get("warnings") or []:

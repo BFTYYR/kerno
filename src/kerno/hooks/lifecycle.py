@@ -58,7 +58,7 @@ def build_start_text(owner, source: str, cli: str) -> str:
         from kerno.instincts import engine
         from kerno.memory import specs
         rules = engine.render_session(engine.approved_rules(owner.repo_id))
-        spec = specs.render_active(owner.repo_id, cli)
+        spec = specs.render_active(owner.repo_id, cli, branch=owner.branch)
     room = capsule.START_CAP - sum(len(part) + 2 for part in (rules, spec) if part)
     text = ""
     if source == "compact":
@@ -113,7 +113,25 @@ def session_end(payload: dict) -> int:
     _telemetry("session_end", "write", started)
     _record_event(owner, "session_end", payload, "Session ended (%s) on %s. Uncommitted: %s. Last failing run: %s." % (
         payload.get("reason") or "?", owner.branch or owner.label, "; ".join(str(s) for s in (data.get("status") or [])[:8]) or "nothing", data.get("last_failure") or "none"), data.get("status"))
+    _maintain(project.DEADLINE - time.perf_counter())
     return 0
+
+
+def _maintain(seconds_left: float) -> bool:
+    """Database hygiene when there is time for it. Fail-open: a busy or broken database only means "not this time"."""
+    if seconds_left < 0.3:
+        return False
+    try:
+        from kerno import db
+        conn = db.connect()
+        try:
+            conn.execute("PRAGMA busy_timeout=100")        # never wait on another process inside the SessionEnd budget
+            db.checkpoint_and_prune(conn)
+        finally:
+            conn.close()
+        return True
+    except Exception:
+        return False
 
 
 def _record_event(owner, kind: str, payload: dict, summary: str, status) -> bool:

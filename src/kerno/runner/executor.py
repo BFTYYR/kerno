@@ -103,7 +103,8 @@ def run_recorded(argv: Optional[List[str]] = None, shell_command: Optional[str] 
     norm = engine.norm_command(shown)
     run_id = store.save_run(shown, code, raw, len(summary.encode("utf-8", "replace")), kind, duration_ms=duration, cwd=cwd, path=path, command_norm=norm)
     if run_id is not None and "instinct_observer" not in config.disabled():
-        engine.after_run(store.project_id(cwd), run_id, norm, code, path)
+        from kerno import pressure
+        engine.after_run(store.project_id(cwd), run_id, norm, code, path, scope=pressure.scope_of(cwd))
     return Recorded(code, raw, summary, run_id, kind, folded, raw_bytes, len(summary.encode("utf-8", "replace")), duration)
 
 

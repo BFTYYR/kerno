@@ -186,6 +186,24 @@ MIGRATIONS = (
         "CREATE INDEX IF NOT EXISTS idx_llm_day ON llm_usage(utc_day)",
         "CREATE INDEX IF NOT EXISTS idx_llm_month ON llm_usage(utc_month)",
     )),
+    (9, (
+        # v1.0.1: a spec belongs to a branch, so parallel work trees cannot see each other's. UNIQUE must include the branch, hence the rebuild.
+        # Rows written before this carry branch '' ("no branch recorded").
+        """CREATE TABLE spec_capsules_v2 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            repo_id TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL,
+            gear TEXT NOT NULL CHECK (gear IN ('surgical','standard','deep')),
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','closed')),
+            summary_md TEXT NOT NULL, files_json TEXT NOT NULL DEFAULT '[]',
+            created_at REAL NOT NULL, updated_at REAL NOT NULL,
+            UNIQUE (repo_id, branch, slug)
+        )""",
+        "INSERT INTO spec_capsules_v2(id, repo_id, slug, gear, status, summary_md, files_json, created_at, updated_at) "
+        "SELECT id, repo_id, slug, gear, status, summary_md, files_json, created_at, updated_at FROM spec_capsules",
+        "DROP TABLE spec_capsules",
+        "ALTER TABLE spec_capsules_v2 RENAME TO spec_capsules",
+        "CREATE INDEX IF NOT EXISTS idx_specs_active ON spec_capsules(repo_id, branch, status, updated_at)",
+    )),
 )
 LATEST = MIGRATIONS[-1][0]
 
@@ -222,6 +240,22 @@ def migrate(conn: sqlite3.Connection) -> int:
         conn.execute("ROLLBACK")
         raise
     return LATEST
+
+
+KEEP_ROWS = 20_000
+KEEP_DAYS = 90
+
+
+def checkpoint_and_prune(conn: sqlite3.Connection, now: Optional[float] = None) -> dict:
+    """Trim the two growing logs (telemetry, session events) to the newest ``KEEP_ROWS`` rows of the last ``KEEP_DAYS`` days, then truncate the WAL.
+    Specs, instincts, session notes and the cost ledger are never touched."""
+    cutoff = (time.time() if now is None else now) - KEEP_DAYS * 86400
+    removed = {}
+    for table in ("telemetry_events", "session_events"):        # fixed names, not user input
+        removed[table] = conn.execute("DELETE FROM %s WHERE created_at < ? OR id <= COALESCE((SELECT id FROM %s ORDER BY id DESC LIMIT 1 OFFSET ?), 0)" % (table, table),
+                                      (cutoff, KEEP_ROWS)).rowcount
+    removed["wal_busy"] = bool(conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0])
+    return removed
 
 
 def record_telemetry(component: str, action: str, *, project_id: str = "", bytes_in: int = 0, bytes_out: int = 0,

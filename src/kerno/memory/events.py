@@ -9,6 +9,7 @@ import time
 from typing import List, Optional
 
 from kerno import db
+from kerno.runner import ftsq
 from kerno.shield import redactor
 
 SUMMARY_MAX = 700
@@ -36,20 +37,14 @@ def record(repo_id: str, kind: str, summary: str, files: str = "", session_id: s
 
 
 def search(repo_id: str, term: str, limit: int = 8, path: Optional[str] = None, max_chars: int = 4000) -> str:
-    import re
-    tokens = [t.replace('"', "") for t in re.findall(r"[\w.\-/:]+", term)]
-    if not tokens:
+    if not ftsq.tokens(term):
         return "kerno query --scope events: empty search term."
     conn = db.connect(path)
     try:
-        rows: List[tuple] = []
-        for joiner in ("AND", "OR"):
-            expression = (" %s " % joiner).join('"%s"' % t for t in tokens)
-            rows = conn.execute(
-                "SELECT e.created_at, e.kind, e.summary, e.files FROM session_events_fts f JOIN session_events e ON e.id=f.rowid "
-                "WHERE session_events_fts MATCH ? AND e.repo_id=? ORDER BY bm25(session_events_fts), e.id DESC LIMIT ?", (expression, repo_id, limit)).fetchall()
-            if rows:
-                break
+        rows: List[tuple] = ftsq.search(
+            conn, "SELECT e.created_at, e.kind, e.summary, e.files FROM session_events_fts f JOIN session_events e ON e.id=f.rowid "
+                  "WHERE session_events_fts MATCH ? AND e.repo_id=? ORDER BY bm25(session_events_fts), e.id DESC LIMIT ?",
+            term, lambda expression: (expression, repo_id, limit))
     finally:
         conn.close()
     if not rows:

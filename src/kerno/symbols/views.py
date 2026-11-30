@@ -62,6 +62,8 @@ def build_map(cwd: Optional[str] = None, scope: str = "", max_chars: int = MAP_M
         parts = []
         for kind, name, _sig in tops:
             label = ("class " + name) if kind in ("class", "js_class") else name
+            if kind == "class" and rel.endswith((".go", ".rs")):
+                label = _sig if _sig.startswith(("struct ", "interface ", "enum ", "trait ", "union ", "impl ")) else name
             if kind == "class" and methods.get(name):
                 shown = methods[name][:4]
                 label += "(" + ",".join(shown) + (",+%d" % (len(methods[name]) - 4) if len(methods[name]) > 4 else "") + ")"
@@ -82,7 +84,7 @@ def build_map(cwd: Optional[str] = None, scope: str = "", max_chars: int = MAP_M
     if hidden > 0:
         lines.append("(+%d more files with symbols; narrow with --scope <dir>)" % hidden)
     if not entries:
-        lines.append("no Python/JS/TS symbols found here")
+        lines.append("no Python/JS/TS/Go/Rust symbols found here")
     return _cap("\n".join(lines), max_chars)
 
 
@@ -145,7 +147,7 @@ def find_symbols(term: str, limit: int = 15, cwd: Optional[str] = None, path: Op
     finally:
         conn.close()
     if not rows:
-        return "kerno sym: no symbol matches %r (the index covers Python, JS and TS files; try fewer or different words)." % term
+        return "kerno sym: no symbol matches %r (the index covers Python, JS, TS, Go and Rust files; try fewer or different words)." % term
     out = ["kerno sym %r | %s | %d match(es)" % (term, owner.label, len(rows))]
     for rel, kind, name, signature, start, end, doc in rows:
         line = "%s:%d-%d  %s  %s" % (rel, start, end, kind, signature) + ("  -- " + doc if doc else "")
