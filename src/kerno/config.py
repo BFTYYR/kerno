@@ -13,7 +13,7 @@ def profile() -> str:
     return value if value in PROFILES else DEFAULT_PROFILE
 
 
-COMPONENTS = ("read_guard", "config_guard", "secret_guard", "destructive_guard", "post_fold", "compact_nudge", "instinct_observer", "grep_nudge", "evidence_gate")
+COMPONENTS = ("read_guard", "config_guard", "secret_guard", "destructive_guard", "post_fold", "compact_nudge", "instinct_observer", "grep_nudge", "evidence_gate", "prompt_router")
 
 
 def disabled() -> frozenset:

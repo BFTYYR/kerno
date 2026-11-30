@@ -20,8 +20,8 @@ _CHECKOUT_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_hook.py"
 PACKAGE_ENTRY = Path(__file__).resolve().parent / "hooks" / "entry.py"
 ENTRY = _CHECKOUT_ENTRY if _CHECKOUT_ENTRY.exists() else PACKAGE_ENTRY
 CLI_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_cli.py"
-TOOL_MATCHER = "Bash|Read|Edit|Write|NotebookEdit"
-POST_MATCHER = "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob"      # Bash: fold output; every listed tool: context-pressure nudge
+TOOL_MATCHER = "Bash|PowerShell|Read|Edit|Write|NotebookEdit"
+POST_MATCHER = "Bash|PowerShell|Read|Edit|Write|NotebookEdit|Grep|Glob"      # Bash: fold output; every listed tool: context-pressure nudge
 
 
 def _slashes(path) -> str:
@@ -44,6 +44,7 @@ def render(interpreter: Optional[str] = None, entry: Optional[Path] = None, prof
         return {"type": "command", "command": hook_command(event, interpreter, entry, profile), "timeout": timeout}
     full = {
         "SessionStart": [{"hooks": [handler("session-start", 5)]}],
+        "UserPromptSubmit": [{"hooks": [handler("user-prompt", 5)]}],
         "PreToolUse": [{"matcher": TOOL_MATCHER, "hooks": [handler("pre-tool", 5)]}],
         "PostToolUse": [{"matcher": POST_MATCHER, "hooks": [handler("post-tool", 10)]}],
         "PreCompact": [{"hooks": [handler("pre-compact", 10)]}],

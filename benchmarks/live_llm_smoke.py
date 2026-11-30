@@ -36,6 +36,8 @@ def repo(lab, name, files):
         (root / rel).write_text(body, encoding="utf-8")
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t.invalid", *args], cwd=root, check=True, capture_output=True, timeout=60)
+    env = {"env": None}
+    subprocess.run([sys.executable, CLI, "llm", "allow", "--note", "synthetic smoke-test repository"], cwd=root, check=True, capture_output=True, timeout=60, **env)
     return root
 
 

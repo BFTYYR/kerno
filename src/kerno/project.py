@@ -15,7 +15,6 @@ Everything that must not leak between projects (session memory capsules, ``kerno
 from __future__ import annotations
 
 import os
-import subprocess
 
 _CACHE: dict = {}
 GIT_TIMEOUT = 0.5
@@ -44,6 +43,7 @@ def slug(text: str, limit: int = 24) -> str:
 
 def git(args, cwd: str, timeout: float = GIT_TIMEOUT):
     """Run git; returns stdout text or None on any failure (missing git, not a repo, timeout). Never raises."""
+    import subprocess
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     if DEADLINE is not None:
         import time

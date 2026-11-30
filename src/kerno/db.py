@@ -223,6 +223,16 @@ MIGRATIONS = (
         "ALTER TABLE instincts ADD COLUMN recurrence_count INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE instincts ADD COLUMN last_recurrence_at REAL NOT NULL DEFAULT 0",
     )),
+    (11, (
+        # v1.2.0: external-model permission (default deny), persisted import edges with a reverse index, impact-linked evidence.
+        "CREATE TABLE IF NOT EXISTS repo_llm_policy (repo_id TEXT PRIMARY KEY, allowed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, note TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE IF NOT EXISTS import_edges (repo_id TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_file_imports_target ON import_edges(repo_id, target)",
+        "CREATE INDEX IF NOT EXISTS idx_import_edges_source ON import_edges(repo_id, source)",
+        "ALTER TABLE verification_state ADD COLUMN required_tests_json TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE verification_state ADD COLUMN passed_tests_json TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE verification_state ADD COLUMN edited_files_json TEXT NOT NULL DEFAULT '[]'",
+    )),
 )
 LATEST = MIGRATIONS[-1][0]
 

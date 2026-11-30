@@ -9,4 +9,6 @@ Optional, paid (cents): it sends redacted evidence summaries to the configured L
 {{KERNO}} distill $ARGUMENTS
 ```
 
+If it says external LLM use is DENIED, show that line and stop: **never run `llm allow` yourself**; only the user decides.
+
 Show the drafts in the user's language. Pass `--apply-candidates` only if the user asked to store them. Never approve a rule yourself: candidates become active only when the user's own message says so (`/kerno-instincts approve <id>`).

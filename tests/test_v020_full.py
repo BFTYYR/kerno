@@ -432,7 +432,7 @@ class SessionNotesAndInstallerTest(Env):
         commands = [h["command"] for groups in data["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertTrue(any("cloud_deps.py" in c for c in commands))                                # the user's own hook survives
         self.assertFalse(any(("session_memory" in c or "trim_output" in c or "ctx_slim" in c) for c in commands))
-        self.assertEqual(len(installer_kerno(data)), 5)
+        self.assertEqual(len(installer_kerno(data)), 6)
         self.assertEqual(data["permissions"], original["permissions"])
         self.assertTrue(any(".kerno-backup-" in n for n in os.listdir(os.path.join(proj, ".claude"))))
         self.assertEqual(self.kerno("doctor", "--target", proj).returncode, 0)                      # no conflict left

@@ -183,6 +183,11 @@ def collect(target: Optional[str] = None) -> Dict:
         report["llm"] = client.budget_report()
     except Exception as exc:
         report["llm"] = {"error": type(exc).__name__}
+    try:
+        from kerno.llm import policy
+        report["external_llm"] = policy.label(target)
+    except Exception as exc:
+        report["external_llm"] = "unknown (%s)" % type(exc).__name__
     report["verdict"] = "RED" if report["health"]["status"] == "RED" else ("HOOK_DRIFT" if report["hook_issues"] else ("CONFLICT" if conflicts else "GREEN"))
     return report
 
@@ -234,6 +239,7 @@ def render(report: Dict) -> str:
         lines.append("  today ~$%.4f of $%.2f (left $%.4f) | month ~$%.4f of $%.2f (left $%.4f)" % (
             llm["today_usd"], llm["daily_cap_usd"], llm["daily_left_usd"], llm["month_usd"], llm["monthly_cap_usd"], llm["monthly_left_usd"]))
         lines.append("  calls: %d | stopped by cap: %d | average cache hit: %.1f%%" % (llm["calls"], llm["capped"], llm["cache_hit_pct"]))
+    lines.append("  this repository: EXTERNAL_LLM %s" % report.get("external_llm"))
     for issue in report.get("hook_issues") or []:
         lines.append("  %s %s: %s (%s)  -> kerno doctor --fix" % (issue["kind"], issue["event"], issue["detail"], issue["file"]))
     if report.get("disabled"):
@@ -251,8 +257,12 @@ def main(argv) -> int:
     parser.add_argument("--target", default=None, help="directory whose .claude/settings*.json is checked (default: cwd)")
     parser.add_argument("--fix", action="store_true", help="repair broken Kerno hook paths, archive stale candidates, prune old runs, checkpoint the database")
     parser.add_argument("--dry-run", action="store_true", help="with --fix: only say what would change (plain doctor is always read-only)")
+    parser.add_argument("--selftest", action="store_true", help="exercise the core mechanisms on temporary data (no network)")
     ns = parser.parse_args(argv)
     platform_io.setup_utf8()
+    if ns.selftest:
+        from kerno import selftest
+        return selftest.run()
     fixed = None
     try:
         if ns.fix:

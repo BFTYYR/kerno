@@ -13,19 +13,13 @@ import os
 import time
 from typing import Optional
 
-from kerno import db, project
+from kerno import db, gate, project
 
-CODE_EXT = (".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".go", ".rs", ".html", ".css", ".scss", ".java", ".kt", ".cs", ".rb", ".php",
-            ".c", ".h", ".cpp", ".hpp", ".swift", ".sql", ".sh", ".ps1")
-CODE_NAMES = ("dockerfile", "pyproject.toml", "package.json", "go.mod", "cargo.toml", "makefile")
+is_code_file = gate.is_code_file
 # a `kerno run` command that proves something about the code (a plain `echo` or `git status` does not)
 _PROVING = ("pytest", "unittest", "jest", "vitest", "mocha", "npm test", "npm run test", "yarn test", "pnpm test", "go test", "go vet", "cargo test",
             "cargo clippy", "ruff check", "mypy", "tsc", "eslint", "kerno verify", "kerno_cli.py verify")
-
-
-def is_code_file(path: str) -> bool:
-    base = os.path.basename(path).lower()
-    return base in CODE_NAMES or base.startswith("dockerfile.") or base.endswith(CODE_EXT)
+SMALL_REPOSITORY = 500       # below this many source files a cold impact graph is built on the spot; above it, only a warmed graph is used
 
 
 def is_proving_command(command_norm: str) -> bool:
@@ -51,20 +45,43 @@ def _upsert(owner, values: dict, path=None) -> bool:
 
 
 def state(cwd: Optional[str] = None, path=None) -> dict:
-    owner = _owner(cwd)
-    empty = {"last_code_edit_at": None, "last_edited_files": [], "last_green_verify_at": None, "last_green_command": ""}
-    if owner is None:
-        return empty
-    conn = db.connect(path)
-    try:
-        row = conn.execute("SELECT last_code_edit_at, last_edited_files_json, last_green_verify_at, last_green_command FROM verification_state "
-                           "WHERE repo_id=? AND branch=?", (owner.repo_id, owner.branch)).fetchone()
-    finally:
-        conn.close()
-    if row is None:
-        return empty
     import json
-    return {"last_code_edit_at": row[0], "last_edited_files": json.loads(row[1] or "[]"), "last_green_verify_at": row[2], "last_green_command": row[3] or ""}
+    owner = _owner(cwd)
+    found = {}
+    if owner is not None:
+        conn = db.connect(path)
+        try:
+            row = conn.execute("SELECT %s FROM verification_state WHERE repo_id=? AND branch=?" % ", ".join(gate.COLUMNS), (owner.repo_id, owner.branch)).fetchone()
+        finally:
+            conn.close()
+        found = dict(zip(gate.COLUMNS, row)) if row else {}
+
+    def names(column):
+        return json.loads(found.get(column) or "[]")
+
+    return {"last_code_edit_at": found.get("last_code_edit_at"), "last_edited_files": names("last_edited_files_json"),
+            "last_green_verify_at": found.get("last_green_verify_at"), "last_green_command": found.get("last_green_command") or "",
+            "required_tests": names("required_tests_json"), "passed_tests": names("passed_tests_json"), "edited_files": names("edited_files_json")}
+
+
+def _json(names) -> str:
+    import json
+    return json.dumps(names, ensure_ascii=False)
+
+
+def tests_reaching(owner, name: str) -> list:
+    """Test files that depend on ``name`` according to the persisted graph; [] when the graph is not available cheaply (a lower bound, never a guess)."""
+    try:
+        from kerno.symbols import impact, indexer
+        if not indexer.lang_of(name):
+            return []
+        if not impact.is_warm(owner.repo_id) and len(impact.snapshot(owner.root)) > SMALL_REPOSITORY:
+            return []
+        report = impact.analyze([os.path.join(owner.root, name)], cwd=owner.root, max_references=0)
+        found = set(report["affected_tests"]) | ({name} if impact.is_test(name) else set())
+        return sorted(found)[:60]
+    except Exception:
+        return []           # the time-based gate still applies
 
 
 def record_edit(file_path: str, cwd: Optional[str] = None, now: Optional[float] = None) -> bool:
@@ -76,11 +93,75 @@ def record_edit(file_path: str, cwd: Optional[str] = None, now: Optional[float] 
     owner = _owner(folder if os.path.isdir(folder) else cwd)
     if owner is None:
         return False
-    import json
-    files = state(owner.root)["last_edited_files"]
+    current = state(owner.root)
     name = os.path.relpath(os.path.realpath(absolute), os.path.realpath(owner.root)).replace("\\", "/")
-    files = ([name] + [f for f in files if f != name])[:20]
-    return _upsert(owner, {"last_code_edit_at": time.time() if now is None else now, "last_edited_files_json": json.dumps(files, ensure_ascii=False)})
+    recent = ([name] + [f for f in current["last_edited_files"] if f != name])[:20]
+    edited = ([name] + [f for f in current["edited_files"] if f != name])[:60]
+    needed = tests_reaching(owner, name)
+    required = sorted(set(current["required_tests"]) | set(needed))[:200]
+    return _upsert(owner, {"last_code_edit_at": time.time() if now is None else now, "last_edited_files_json": _json(recent), "edited_files_json": _json(edited),
+                           "required_tests_json": _json(required), "passed_tests_json": _json([t for t in current["passed_tests"] if t not in needed])})
+
+
+_SELECTORS = ("-k", "-m", "--deselect", "--lf", "--last-failed", "--ff", "-x", "--maxfail", "--sw", "--stepwise", "--co", "--collect-only", "-t", "--grep", "-run")
+
+
+def covered_tests(command: str, required: list) -> list:
+    """Which of the ``required`` test files a PASSING command has covered. A filtered run (``-k``, ``::node``, ``-x``...) covers nothing."""
+    words = [w.strip("\"'").replace("\\", "/") for w in command.split()]
+    low = [w.lower() for w in words]
+    runner = next((i for i, w in enumerate(low) if w.rsplit("/", 1)[-1] in ("pytest", "unittest", "pytest.exe", "jest", "vitest", "go", "cargo", "npm", "yarn", "pnpm")), None)
+    if runner is None:
+        return []
+    name = low[runner].rsplit("/", 1)[-1].split(".")[0]
+    args = words[runner + 1:]
+    if name == "pytest" and runner > 0 and low[runner - 1] == "-m":
+        args = words[runner + 1:]
+    if name in ("npm", "yarn", "pnpm", "go", "cargo"):
+        if not args or args[0] not in ("test", "run"):
+            return []
+        args = args[2 if args[:2] == ["run", "test"] else 1:]
+    if any(a in _SELECTORS or a.startswith(("-k", "-m=", "--deselect=", "--maxfail=")) or "::" in a for a in args):
+        return []
+    if name == "unittest":
+        if args[:1] == ["discover"]:
+            if "-p" in args or "--pattern" in args:
+                return []
+            start = args[args.index("-s") + 1] if "-s" in args and args.index("-s") + 1 < len(args) else (args[1] if len(args) > 1 and not args[1].startswith("-") else ".")
+            args = [start]
+        else:
+            args = [a.replace(".", "/") + ".py" for a in args if not a.startswith("-")]
+            if not args:
+                return list(required)
+    targets = [a[2:] if a.startswith("./") else a for a in args if not a.startswith("-")]
+    if not targets or any(t in (".", "...", "./...") for t in targets):
+        return list(required)
+    done = []
+    for test in required:
+        for target in targets:
+            base = target.rstrip("/").replace("/...", "")
+            if test == base or test.startswith(base + "/"):
+                done.append(test)
+                break
+    return done
+
+
+def record_tests(cwd: Optional[str], command: str) -> bool:
+    """After a passing run: mark the required tests it covered; when nothing is missing the list is cleared."""
+    owner = _owner(cwd)
+    if owner is None:
+        return False
+    current = state(cwd)
+    if not current["required_tests"]:
+        return False
+    full = command.startswith("kerno verify")
+    done = current["required_tests"] if full else covered_tests(command.replace("kerno run -- ", ""), current["required_tests"])
+    if not done:
+        return False
+    passed = sorted(set(current["passed_tests"]) | set(done))
+    left = [t for t in current["required_tests"] if t not in passed]
+    return _upsert(owner, {"required_tests_json": _json(current["required_tests"] if left else []), "passed_tests_json": _json(passed if left else []),
+                           "edited_files_json": _json(current["edited_files"] if left else [])})
 
 
 def record_green(cwd: Optional[str], command: str, started_at: float) -> bool:
@@ -96,41 +177,7 @@ def record_red(cwd: Optional[str]) -> bool:
     return bool(owner) and _upsert(owner, {"last_green_verify_at": None, "last_green_command": ""})
 
 
-def changed_code_mtime(cwd: str):
-    """(newest modification time, file) among the code files git reports as changed or untracked; (0.0, "") when there are none."""
-    owner = _owner(cwd)
-    if owner is None:
-        return 0.0, ""
-    out = project.git(["--no-optional-locks", "status", "--porcelain", "-z", "-uall"], owner.root, timeout=5.0)
-    newest, name, entries = 0.0, "", iter((out or "").split("\0"))
-    for entry in entries:
-        if len(entry) < 4:
-            continue
-        if entry[0] in "RC":
-            next(entries, None)
-        rel = entry[3:]
-        if is_code_file(rel):
-            try:
-                stamp = os.path.getmtime(os.path.join(owner.root, rel))
-            except OSError:
-                continue
-            if stamp > newest:
-                newest, name = stamp, rel
-    return newest, name
-
-
 def stale(cwd: str) -> Optional[str]:
-    """None when there is nothing to prove or the proof is fresh; otherwise one sentence saying why it is not."""
-    if _owner(cwd) is None:
-        return None
-    current = state(cwd)
-    mtime, name = changed_code_mtime(cwd)
-    recorded = current["last_code_edit_at"] or 0.0
-    changed_at = max(recorded, mtime)
-    if not changed_at:
-        return None                                   # no code was touched: a docs-only commit needs no test run
-    green = current["last_green_verify_at"]
-    if green and green >= changed_at - 0.01:
-        return None
-    what = name or (current["last_edited_files"] or ["code"])[0]
-    return "%s changed %s" % (what, "and nothing has passed since" if green else "and no passing verification is recorded for this branch")
+    """The gate's sentence, or None when there is nothing left to prove (the same decision the commit hook makes)."""
+    found = gate.verdict(cwd)
+    return found[1] if found else None

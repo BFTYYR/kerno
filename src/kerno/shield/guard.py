@@ -34,6 +34,8 @@ def _needs_rules(command):
         return True
     if "git" in tokens and any(t in _GIT_SUBS for t in tokens):
         return True
+    if "llm" in tokens and "allow" in tokens:
+        return True
     if ("docker" in tokens or "docker-compose" in tokens) and any(t in _DOCKER_SUBS for t in tokens):
         return True
     return any(h in low for h in _SQL_HINTS) or any(h in low for h in _SECRET_HINTS)
@@ -85,6 +87,8 @@ def _rules():
              "git push --tags/--all/--mirror publishes every local tag or branch, including old history"),
             (re.compile(_PUSH + r"[^\n;&|]*(?:\s\+?v\d+(?:\.\d+)+(?=\s|:|$|[;&|])|refs/tags/|\stag\s+[^-\s])"),
              "pushing a tag publishes the whole history behind it"),
+            (re.compile(r"(?:\bkerno\b|kerno_cli\.py|-m\s+kerno\b|\"\")\s+llm\s+allow\b"),
+             "this lets repository content be sent to an external model; only the user may decide"),
             (re.compile(r"\bgit\s+clean\b[^\n;&|]*\s-[a-z]*f[a-z]*d|\bgit\s+clean\b[^\n;&|]*\s-[a-z]*d[a-z]*f"), "git clean -fd removes untracked files"),
         )
         _RULES = {
@@ -198,7 +202,7 @@ def evaluate(tool, tool_input, profile="standard", off=()):
     """``off``: component names switched off with ``KERNO_DISABLED`` (see ``kerno.config.COMPONENTS``)."""
     if not isinstance(tool_input, dict):
         return None
-    if tool == "Bash":
+    if tool in ("Bash", "PowerShell"):
         return check_bash(str(tool_input.get("command") or ""), profile, off)
     if tool in ("Read", "Edit", "Write", "NotebookEdit"):
         path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")

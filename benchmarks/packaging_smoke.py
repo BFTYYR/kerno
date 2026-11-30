@@ -24,7 +24,7 @@ def run(command, cwd, env, expect=0, stdin=None):
 
 
 def main() -> int:
-    work = Path(tempfile.mkdtemp(prefix="kerno_pkg_"))
+    work = Path(os.path.realpath(tempfile.mkdtemp(prefix="kerno_pkg_")))      # long form, not RUNNER~1
     try:
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "KERNO_HOME")}
         env.update(KERNO_HOME=str(work / "khome"), HOME=str(work / "user"), USERPROFILE=str(work / "user"), PIP_DISABLE_PIP_VERSION_CHECK="1")

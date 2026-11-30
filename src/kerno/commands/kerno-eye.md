@@ -9,4 +9,6 @@ Optional, paid (cents). **Images cannot be redacted**: do not send screenshots t
 {{KERNO}} eye $ARGUMENTS
 ```
 
+If it says external LLM use is DENIED, show that line and stop: **never run `llm allow` yourself**; only the user decides.
+
 If it says LLM specialists are off, capped or a key is missing, show that line and stop. Otherwise check each finding against the screenshot yourself and report only the ones you can see, in the user's language. Change nothing until asked.

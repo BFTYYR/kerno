@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -51,7 +52,7 @@ class InstallerTest(Env):
         first = self.run_installer("install")
         self.assertEqual(first.returncode, 0, first.stderr)
         data = read_json(path)
-        self.assertEqual(len(kerno_handlers(data)), 5)
+        self.assertEqual(len(kerno_handlers(data)), 6)
         self.assertIn(USER_HOOK, data["hooks"]["PreToolUse"])                      # the user's hook survived, Kerno's group sits next to it
         self.assertEqual(data["permissions"], USER_SETTINGS["permissions"])
         backups = [n for n in os.listdir(os.path.dirname(path)) if ".kerno-backup-" in n]
@@ -64,7 +65,7 @@ class InstallerTest(Env):
         self.assertEqual(second.returncode, 0)
         with open(path, "rb") as fh:
             self.assertEqual(fh.read(), after_first)                                # 2nd install: no write, no duplicate lines
-        self.assertEqual(len(kerno_handlers(read_json(path))), 5)
+        self.assertEqual(len(kerno_handlers(read_json(path))), 6)
         self.assertEqual(len([n for n in os.listdir(os.path.dirname(path)) if ".kerno-backup-" in n]), 1)
         gone = self.run_installer("uninstall")
         self.assertEqual(gone.returncode, 0, gone.stderr)
@@ -88,7 +89,7 @@ class InstallerTest(Env):
         fixed = self.run_installer("repair")
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
         data = read_json(path)
-        self.assertEqual(len(kerno_handlers(data)), 5)                              # the missing hooks came back
+        self.assertEqual(len(kerno_handlers(data)), 6)                              # the missing hooks came back
         self.assertNotIn("C:/gone", json.dumps(data))
         self.assertNotIn("bogusKey", json.dumps(data))
         self.assertIn(USER_HOOK, data["hooks"]["PreToolUse"])
@@ -100,7 +101,7 @@ class InstallerTest(Env):
         self.assertIn("--profile=minimal", kerno_handlers(data)[0]["command"])
         self.run_installer("install", "--profile", "strict")                        # switching profile replaces, never stacks
         data = read_json(os.path.join(self.proj, ".claude", "settings.json"))
-        self.assertEqual(len(kerno_handlers(data)), 5)
+        self.assertEqual(len(kerno_handlers(data)), 6)
         self.assertTrue(all("--profile=strict" in h["command"] for h in kerno_handlers(data)))
 
     def test_dry_run_writes_nothing_and_corrupt_json_is_never_overwritten(self):
@@ -156,7 +157,8 @@ class ConflictAndDoctorTest(Env):
     def test_doctor_conflict_in_settings_makes_the_verdict_conflict(self):
         proj = os.path.join(self.tmp, "proj")
         write_settings(proj, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python trim_output.py"}]}]}})
-        report = doctor.collect(proj)
+        with mock.patch.object(doctor.Path, "home", return_value=doctor.Path(self.user_home)):       # not the real ~/.claude of whoever runs this
+            report = doctor.collect(proj)
         self.assertEqual(report["verdict"], "CONFLICT")
         self.assertIn("CONFLICT", doctor.render(report))
         self.assertEqual(self.kerno("doctor", "--target", proj).returncode, 1)

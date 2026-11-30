@@ -35,10 +35,13 @@ GOOD_TEST = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(se
 class PackagingTest(Env):
     def test_installed_package_works_from_outside_the_source_tree(self):
         import shutil
+        import importlib.util
         try:
-            import setuptools  # noqa: F401
+            import setuptools
         except ImportError:
             self.skipTest("setuptools is not installed: the CI step runs benchmarks/packaging_smoke.py")
+        if importlib.util.find_spec("wheel") is None and int(setuptools.__version__.split(".")[0]) < 71:
+            self.skipTest("old setuptools without the wheel package cannot build a wheel offline: the CI step installs both first")
         done = subprocess.run([sys.executable, os.path.join(ROOT, "benchmarks", "packaging_smoke.py")], capture_output=True, timeout=900, cwd=self.tmp)
         for leftover in ("build", os.path.join("src", "kerno.egg-info")):
             shutil.rmtree(os.path.join(ROOT, leftover), ignore_errors=True)

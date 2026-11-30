@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.1.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.2.0.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -36,6 +36,27 @@ python bin/kerno_cli.py doctor
 ```
 
 The log in step 1 is synthetic and extremely repetitive; expect far smaller ratios on real output (see the benchmarks below).
+
+## Safety and proof (1.2)
+
+- **External models are denied per repository until you allow them:** `kerno llm allow`. A local Ollama needs no permission. An agent that tries to run `llm allow` is stopped to ask you.
+- **Impact-linked evidence:** after an edit Kerno records which test files reach it; a commit warns (`standard`) or is blocked (`strict`) until those tests pass. A filtered run (`-k`, `::`, `-x`) does not count.
+- **Quiet router:** nothing for small requests; at most one short hint for a clearly heavy one (`KERNO_ROUTER=off`).
+- **`kerno doctor --selftest`** exercises five mechanisms on temporary data.
+
+### What it saves, honestly
+
+| Scenario | Without Kerno (naive) | Without Kerno (careful) | With Kerno | refusals | answer found |
+|---|---:|---:|---:|---:|:---:|
+| debug a noisy ~80 KB failing test log | 18809 | 613 | 1006 | 0 | yes |
+| find a symbol and what a change would break | 3183 | 146 | 138 | 0 | yes |
+| find one value in a ~50 KB file | 13208 | 19 | 133 | 1 | yes |
+| **total** | **35200** | **778** | **1277** | | |
+
+Kerno's fixed cost per new chat: about 517 tokens (command descriptions).
+Net saving over the three tasks after that cost: **+33406 tokens against the naive way, -1016 against the careful way** (estimates, bytes/4).
+
+Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
 ## Impact and the evidence gate
 
@@ -153,10 +174,11 @@ capsules are keyed by worktree and branch.
 - Token figures are bytes divided by 4, an estimate. `doctor` only knows what Kerno recorded on this machine.
 - The slash commands are instructions to the model, not enforcement: `/kerno-plan` asks it not to edit, nothing locks the files.
 - `verify --changed` runs no types and no tests.
-- The shield sees only the agent's `Bash` tool calls: commands you type yourself (or other shell tools) are not gated.
+- The shield sees only the agent's `Bash` and `PowerShell` tool calls: commands you type yourself (or other shell tools) are not gated.
 - Go and Rust symbols come from line-based patterns, not a parser: unusual formatting is missed.
-- `kerno impact` takes ~40 ms on a small repository but ~0.5 s warm (16 s cold) on a 1,900-file one in our measurement.
-- The evidence gate adds ~0.3 s to `git commit` commands, and a partial test run (`pytest -k one`) also counts as proof.
+- `kerno impact` takes ~40 ms on a small repository and ~140 ms warm (16 s the first time) on a 1,900-file one; `kerno map --warm` pays the first time once.
+- On careful, targeted work the fixed cost can exceed the saving (see the table above).
+- The evidence gate adds ~0.15 s to `git commit` commands on a 1,900-file repository.
 - The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.
 - LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
 - Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.

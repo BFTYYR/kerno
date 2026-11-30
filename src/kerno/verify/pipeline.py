@@ -445,6 +445,8 @@ def _record(root: str, phases, verdict: str, command: str, started_at: float, sc
         if verdict == "FAIL":
             return evidence.record_red(root)
         if scope in (".", "") and any(p.name != "diff" and p.status in ("PASS", "WARN") for p in phases):
+            if any(p.name == "tests" and p.status == "PASS" for p in phases):
+                evidence.record_tests(root, "kerno verify")                    # the whole suite ran
             return evidence.record_green(root, command, started_at)
         return False
     except Exception:

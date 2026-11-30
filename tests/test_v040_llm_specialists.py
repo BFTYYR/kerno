@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from kerno import db, envfile, installer, project  # noqa: E402
 from kerno.instincts import engine  # noqa: E402
-from kerno.llm import client, context, critique, distill, eye, pricing, prompts, scout  # noqa: E402
+from kerno.llm import client, context, critique, distill, eye, policy, pricing, prompts, scout  # noqa: E402
 from kerno.memory import events, specs  # noqa: E402
 from test_phase4_verify_and_instincts import CLI, Env, git, make_repo  # noqa: E402
 
@@ -77,6 +77,7 @@ class LLMEnv(Env):
         self.repo = make_repo(self.tmp, "app", {"src/users.py": "def load_user(user_id):\n    return {'id': user_id}\n", ".gitignore": "data/\n"})
         os.chdir(self.repo)
         project._CACHE.clear()
+        policy.put(project.resolve().repo_id, True, "test repository")      # default is deny since 1.2.0
 
     def tearDown(self):
         os.chdir(self.old_cwd)

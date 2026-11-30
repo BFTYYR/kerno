@@ -95,7 +95,10 @@ def _prove(cwd, command_norm: str, code: int, started_at: float) -> bool:
             engine.recurrence(project.resolve(cwd).repo_id, command_norm)
         if not evidence.is_proving_command(command_norm):
             return False
-        return evidence.record_green(cwd, command_norm, started_at) if code == 0 else evidence.record_red(cwd)
+        if code != 0:
+            return evidence.record_red(cwd)
+        evidence.record_tests(cwd, command_norm)
+        return evidence.record_green(cwd, command_norm, started_at)
     except Exception:
         return False        # bookkeeping must never change an exit code
 

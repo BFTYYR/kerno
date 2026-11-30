@@ -1,6 +1,7 @@
 """``kerno impact <file_or_symbol>``: who depends on this, which lines mention it, which tests to run. Static only; nothing is imported or executed.
 
-Imports are cached per file (``file_imports``, keyed by mtime and size). Resolution is best effort and conservative: an import that cannot be mapped to a
+Imports are cached per file (``file_imports``, keyed by mtime and size) and the resolved edges are persisted (``import_edges``): a call with nothing
+changed opens no source file. Resolution is best effort and conservative: an import that cannot be mapped to a
 file of this repository is ignored, and dynamic imports are invisible. Treat the result as a lower bound.
 """
 
@@ -56,45 +57,40 @@ def extract(lang: str, source: str) -> List[str]:
     return _RUST_USE.findall(source) + ["mod:" + name for name in _RUST_MOD.findall(source)]
 
 
-def _load_imports(repo_id: str, root: str, path=None) -> Dict[str, list]:
-    conn = db.connect(path)
+def snapshot(root: str) -> Dict[str, tuple]:
+    """rel path -> (mtime_ns, size) of every source file. ``os.scandir`` carries the stats on Windows, so nothing is stat'ed twice; junctions,
+    symlinks and the usual build folders are skipped."""
+    found: Dict[str, tuple] = {}
+    stack = [(root, "")]
+    while stack and len(found) < MAX_FILES:
+        folder, prefix = stack.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if name in indexer.EXCLUDE_DIRS or name.endswith(".egg-info"):
+                            continue
+                        if os.name == "nt" and getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:
+                            continue                                   # junction: it can loop back into the tree
+                        stack.append((entry.path, prefix + name + "/"))
+                    elif indexer.lang_of(name) and not name.endswith(".d.ts") and not entry.is_symlink():
+                        info = entry.stat()
+                        found[prefix + name] = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            continue
+    return found
+
+
+def _parse(root: str, rel: str, size: int) -> list:
+    if size > indexer.MAX_FILE_BYTES:
+        return []
     try:
-        known = {r[0]: (r[1], r[2], r[3]) for r in conn.execute("SELECT rel_path, mtime_ns, file_size, imports_json FROM file_imports WHERE repo_id=?", (repo_id,))}
-        result, fresh = {}, []
-        for count, (rel, absolute) in enumerate(indexer.iter_source_files(root)):
-            if count >= MAX_FILES:
-                break
-            try:
-                info = os.stat(absolute)
-            except OSError:
-                continue
-            cached = known.get(rel)
-            if cached and cached[0] == info.st_mtime_ns and cached[1] == info.st_size:
-                result[rel] = json.loads(cached[2])
-                continue
-            imports = []
-            if info.st_size <= indexer.MAX_FILE_BYTES:
-                try:
-                    with open(absolute, "r", encoding="utf-8", errors="replace") as fh:
-                        source = fh.read()
-                    imports = [] if indexer.looks_minified(source) else extract(indexer.lang_of(rel), source)
-                except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
-                    imports = []
-            result[rel] = imports
-            fresh.append((repo_id, rel, info.st_mtime_ns, info.st_size, json.dumps(imports[:300])))
-        gone = [(repo_id, rel) for rel in set(known) - set(result)]
-        if fresh or gone:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.executemany("INSERT OR REPLACE INTO file_imports(repo_id, rel_path, mtime_ns, file_size, imports_json) VALUES (?,?,?,?,?)", fresh)
-                conn.executemany("DELETE FROM file_imports WHERE repo_id=? AND rel_path=?", gone)
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-    finally:
-        conn.close()
-    return result
+        with open(os.path.join(root, rel), "r", encoding="utf-8", errors="replace") as fh:
+            source = fh.read()
+        return [] if indexer.looks_minified(source) else extract(indexer.lang_of(rel), source)[:300]
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
 
 
 def _py_modules(files) -> Dict[str, str]:
@@ -159,10 +155,8 @@ def _resolve(rel: str, spec: str, files: set, modules: Dict[str, str], by_dir: D
     return []
 
 
-def graph(repo_id: str, root: str, path=None) -> Dict[str, set]:
-    """file -> the files that import it."""
-    imports = _load_imports(repo_id, root, path)
-    files = set(imports)
+def _edges_for(sources, imports: Dict[str, list], files: set, root: str) -> list:
+    """(importer, imported) pairs for the files in ``sources``; ``files`` is the whole repository."""
     modules = _py_modules(files)
     by_dir: Dict[str, list] = {}
     for rel in files:
@@ -174,18 +168,73 @@ def graph(repo_id: str, root: str, path=None) -> Dict[str, set]:
         go_module = match.group(1) if match else ""
     except OSError:
         go_module = ""
-    reverse: Dict[str, set] = {rel: set() for rel in files}
-    for rel, specs in imports.items():
-        for spec in specs:
-            for target in _resolve(rel, spec, files, modules, by_dir, go_module):
-                if target != rel:
-                    reverse[target].add(rel)
-    for folder, members in by_dir.items():                            # a Go test sees its package without importing it
-        sources = [f for f in members if f.endswith(".go") and not f.endswith("_test.go")]
-        for test in (f for f in members if f.endswith("_test.go")):
-            for source in sources:
-                reverse[source].add(test)
+    edges = []
+    for rel in sources:
+        for spec in imports.get(rel, ()):
+            edges += [(rel, target) for target in _resolve(rel, spec, files, modules, by_dir, go_module) if target != rel]
+        if rel.endswith("_test.go"):                                   # a Go test sees its package without importing it
+            folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            edges += [(rel, t) for t in by_dir.get(folder, []) if t.endswith(".go") and not t.endswith("_test.go")]
+    return edges
+
+
+def refresh(repo_id: str, root: str, path=None) -> dict:
+    """Bring the cached imports and edges up to date. Only new or changed files are opened. Returns {files, parsed, removed, rebuilt}."""
+    current = snapshot(root)
+    conn = db.connect(path)
+    try:
+        cached = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT rel_path, mtime_ns, file_size FROM file_imports WHERE repo_id=?", (repo_id,))}
+        changed = [rel for rel, stamp in current.items() if cached.get(rel) != stamp]
+        removed = [rel for rel in cached if rel not in current]
+        built = conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' LIMIT 1", (repo_id,)).fetchone() is not None
+        result = {"files": len(current), "parsed": len(changed), "removed": len(removed), "rebuilt": False}
+        if not changed and not removed and built:
+            return result
+        fresh = {rel: _parse(root, rel, current[rel][1]) for rel in changed}
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executemany("INSERT OR REPLACE INTO file_imports(repo_id, rel_path, mtime_ns, file_size, imports_json) VALUES (?,?,?,?,?)",
+                             [(repo_id, rel, current[rel][0], current[rel][1], json.dumps(fresh[rel])) for rel in changed])
+            conn.executemany("DELETE FROM file_imports WHERE repo_id=? AND rel_path=?", [(repo_id, rel) for rel in removed])
+            files = set(current)
+            if not built or removed or any(rel not in cached for rel in changed):
+                # the set of files changed: what an unchanged file's import resolves to may have changed too (no file is reopened for this)
+                imports = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT rel_path, imports_json FROM file_imports WHERE repo_id=?", (repo_id,))}
+                conn.execute("DELETE FROM import_edges WHERE repo_id=?", (repo_id,))
+                edges = _edges_for(files, imports, files, root) + [("", "")]
+                result["rebuilt"] = True
+            else:
+                conn.executemany("DELETE FROM import_edges WHERE repo_id=? AND source=?", [(repo_id, rel) for rel in changed])
+                edges = _edges_for(changed, fresh, files, root)
+            conn.executemany("INSERT INTO import_edges(repo_id, source, target) VALUES (?,?,?)", [(repo_id, s, t) for s, t in set(edges)])
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        return result
+    finally:
+        conn.close()
+
+
+def graph(repo_id: str, root: str, path=None) -> Dict[str, set]:
+    """file -> the files that import it."""
+    refresh(repo_id, root, path)
+    conn = db.connect(path)
+    try:
+        reverse: Dict[str, set] = {r[0]: set() for r in conn.execute("SELECT rel_path FROM file_imports WHERE repo_id=?", (repo_id,))}
+        for target, source in conn.execute("SELECT target, source FROM import_edges WHERE repo_id=? AND target<>''", (repo_id,)):
+            reverse.setdefault(target, set()).add(source)
+    finally:
+        conn.close()
     return reverse
+
+
+def is_warm(repo_id: str, path=None) -> bool:
+    conn = db.connect(path)
+    try:
+        return conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' LIMIT 1", (repo_id,)).fetchone() is not None
+    finally:
+        conn.close()
 
 
 def _walk(reverse: Dict[str, set], start: List[str], depth: int) -> Dict[str, int]:

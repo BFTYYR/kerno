@@ -15,6 +15,7 @@ import os
 import re
 import struct
 
+from kerno import project
 from kerno.llm import client, context, prompts
 
 MAX_IMAGES = 4
@@ -139,6 +140,10 @@ def load(target: str):
 def run(target: str, note: str = "") -> dict:
     settings = client.Settings().require()
     names, urls, sizes, notes = load(target)
+    if not client.DRY_RUN:                      # the screenshot may come from another repository than the current one
+        folder = target if os.path.isdir(target) else os.path.dirname(os.path.abspath(target))
+        places = [None] + ([folder] if project.resolve(folder).in_git else [])
+        client.check_repository(settings, "eye", settings.vision_model, places)
     listing = "\n".join("image %d: %s (%s)" % (i, n, "%d x %d pixels (width x height)" % size if size else "size unknown")
                         for i, (n, size) in enumerate(zip(names, sizes), 1))
     try:

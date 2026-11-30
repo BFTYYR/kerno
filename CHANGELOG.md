@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2.0
+
+- **External models: default deny per repository** (`kerno llm allow|deny|status`, migration 11). Refused before anything is built or sent (exit 4, `repo_denied`); local Ollama exempt; `eye` also checks the screenshot's repository; an agent running `llm allow` is stopped to ask the user.
+- **Persisted import graph:** unchanged files are never reopened; warm `impact` on 1,921 files 544 -> 138 ms; `kerno map --warm`.
+- **Thin commit gate** (`kerno/gate.py`): one SQLite query plus the git index, no subprocess; on that repository it adds ~145 ms instead of ~300.
+- **Impact-linked evidence:** `UNVERIFIED_IMPACT` until the test files that reach the edits have passed; filtered runs do not count.
+- **PowerShell** is matched by the shield and the gate. **`UserPromptSubmit` router** (quiet). Reinstall (`kerno install`) to update the registered hooks.
+- **`doctor --selftest`**, **`benchmarks/ab_harness.py`**, **`docs/EVIDENCE.md`**.
+- CI fixes from the 1.1.0 run: long temporary paths on Windows; the packaging test skips where no wheel can be built offline.
+
 ## v1.1.0
 
 - **Installable package:** the hook entry point ships inside the package (`kerno/hooks/entry.py`); a source checkout keeps `bin/kerno_hook.py`. `benchmarks/packaging_smoke.py` installs into a venv and checks from outside the tree (also in CI). `install --dry-run` spells out the plan; `uninstall --clean` removes every Kerno hook and command.

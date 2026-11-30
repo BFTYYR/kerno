@@ -9,6 +9,8 @@
   kerno sym <name or words> [--limit N]                               where a function/class lives: path, lines, signature, call sites
   kerno impact <file or symbol> [--depth 2] [--json]                  who depends on it, referencing lines, which tests to run
   kerno demo                                                          four measurements on a temporary project (no key, no network)
+  kerno llm allow|deny|status [--note ...]                            may THIS repository be sent to an external model? (default: no)
+  kerno map --warm                                                    build the symbol and import caches once
   kerno session save|load|list|delete <alias> [--note ...]            snapshot of branch, status, spec and note for parallel work
   kerno worktree-info [--json]                                        is this a work tree, whose, and is it safe to remove
   kerno instinct add|list|approve|reject|archive|promote|export   evidence-based rules (see: kerno instinct --help)
@@ -99,7 +101,18 @@ def _map(args) -> int:
     parser = argparse.ArgumentParser(prog="kerno map")
     parser.add_argument("--scope", default="")
     parser.add_argument("--max-chars", type=int, default=views.MAP_MAX)
+    parser.add_argument("--warm", action="store_true", help="only build or refresh the symbol and import caches")
     ns = parser.parse_args(args)
+    if ns.warm:
+        import time
+        from kerno import project
+        from kerno.symbols import impact
+        owner = project.resolve()
+        started = time.perf_counter()
+        views.build_map(max_chars=400)
+        done = impact.refresh(owner.repo_id, owner.root)
+        print("kerno map --warm: %d source files, %d (re)parsed, %.1f s" % (done["files"], done["parsed"], time.perf_counter() - started))
+        return 0
     print(views.build_map(scope=ns.scope, max_chars=min(max(ns.max_chars, 400), views.MAP_MAX)))
     return 0
 
@@ -149,6 +162,9 @@ def main(argv=None) -> int:
     if cmd == "demo":
         from kerno import demo
         return demo.main(argv[1:])
+    if cmd == "llm":
+        from kerno.llm import policy
+        return policy.main(argv[1:])
     if cmd == "worktree-info":
         from kerno import worktree
         return worktree.main(argv[1:])

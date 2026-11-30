@@ -63,6 +63,28 @@ class DryRun(LLMError):
         self.info = info
 
 
+class RepoDenied(LLMError):
+    """This repository has not been allowed to use an external model. Nothing was sent."""
+
+
+def check_repository(settings, specialist: str, model: str, cwds=(None,)) -> None:
+    """Raise ``RepoDenied`` (and leave a ``repo_denied`` row) unless every involved repository allows external models. Local models are exempt."""
+    if settings.free:
+        return
+    from kerno.llm import policy
+    for cwd in cwds:
+        owner = project.resolve(cwd)
+        if policy.get(owner.repo_id)["allowed"]:
+            continue
+        conn = db.connect()
+        try:
+            _insert(conn, settings, specialist, model, 0.0, "repo_denied", time.time())
+        finally:
+            conn.close()
+        raise RepoDenied("external LLM use is DENIED for repository %s (default); nothing was sent. If you, the user, accept sending its content to %s, "
+                         "run in that repository: kerno llm allow" % (owner.label, settings.provider))
+
+
 class BadReply(LLMError):
     """The provider answered, but not with a usable JSON object. Carries what is needed to diagnose (and, for scout, retry) it."""
 
@@ -283,6 +305,8 @@ def chat(specialist: str, system: str, context: str, task: str, *, images=(), th
     model = settings.vision_model if images else settings.model
     if images and not settings.capabilities["supports_vision"]:
         raise LLMError("provider %s does not accept images" % settings.provider)
+    if not DRY_RUN:
+        check_repository(settings, specialist, model)
     context, task = redactor.redact(context), redactor.redact(task)
     room = settings.max_input - len(system) - len(task)
     if room < 0:
@@ -302,7 +326,8 @@ def chat(specialist: str, system: str, context: str, task: str, *, images=(), th
         low_tokens = (len(system) + len(text)) // 4 + 400 * len(images)
         high_tokens = (len(system) + len(text)) // 3 + 1500 * len(images)
         peak, off_peak = 1769997600, 1769860800          # a Monday 02:00 UTC and a Saturday: only the tariff matters
-        raise DryRun({"specialist": specialist, "provider": settings.provider, "model": model, "bytes": len(json.dumps(body).encode("utf-8")),
+        from kerno.llm import policy
+        raise DryRun({"policy": "LOCAL_MODEL" if settings.free else policy.label(), "specialist": specialist, "provider": settings.provider, "model": model, "bytes": len(json.dumps(body).encode("utf-8")),
                       "tokens_low": low_tokens, "tokens_high": high_tokens, "max_output": max_tokens, "truncated": truncated,
                       "usd_low": pricing.cost(settings.provider, model, low_tokens, 0, 200, off_peak),
                       "usd_high": pricing.cost(settings.provider, model, 0, high_tokens, max_tokens, peak)})

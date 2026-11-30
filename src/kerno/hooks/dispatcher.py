@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-EVENTS = ("pre-tool", "post-tool", "session-start", "pre-compact", "session-end")      # grows phase by phase; an event with no handler is not registered in hooks.json
+EVENTS = ("pre-tool", "post-tool", "session-start", "pre-compact", "session-end", "user-prompt")      # grows phase by phase; an event with no handler is not registered in hooks.json
 
 
 def main(argv=None) -> int:
@@ -35,6 +35,9 @@ def main(argv=None) -> int:
         if event in ("session-start", "pre-compact", "session-end"):
             from kerno.hooks import lifecycle
             return {"session-start": lifecycle.session_start, "pre-compact": lifecycle.pre_compact, "session-end": lifecycle.session_end}[event](payload)
+        if event == "user-prompt":
+            from kerno.hooks import prompt_router
+            return prompt_router.handle(payload)
         if event == "post-tool":
             from kerno.hooks import post_tool
             return post_tool.handle(payload)

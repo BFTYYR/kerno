@@ -350,6 +350,11 @@ def run(target: Optional[str] = None, home: Optional[str] = None) -> Dict:
     else:
         findings += check_tracked(root, tracked)
     findings.sort(key=lambda f: (_ORDER.index(f.severity), f.rule, f.file, f.line))
+    try:
+        from kerno.llm import policy
+        notes.append("external LLM for this repository: " + policy.label(str(root)))
+    except Exception as exc:
+        notes.append("external LLM policy unknown (%s)" % type(exc).__name__)
     return {"target": str(root), "score": score(findings), "counts": {s: sum(1 for f in findings if f.severity == s) for s in _ORDER},
             "findings": [f.as_dict() for f in findings], "notes": notes}
 

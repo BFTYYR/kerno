@@ -87,6 +87,7 @@ def measure(base: str) -> list:
             fh.write("\nTAX = 0\n")
         evidence.record_edit(os.path.join(root, "shop", "price.py"), root)
         reason = evidence.stale(root)
+        evidence.record_tests(root, "kerno run -- pytest -q")            # the whole suite: every test that reaches the edit is covered
         evidence.record_green(root, "kerno run -- pytest -q", time.time() + 1)
         fresh = evidence.stale(root) is None
         rows.append(("3 evidence gate", "%s; after a green run: %s" % ("STALE_EVIDENCE (%s)" % reason if reason else "NOT DETECTED", "fresh" if fresh else "STILL STALE"),

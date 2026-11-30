@@ -380,7 +380,7 @@ class HooksConfigPhase3Test(unittest.TestCase):
     def test_all_five_lifecycle_hooks_are_registered_with_safe_timeouts_and_valid(self):
         config = hookconfig.render()
         self.assertEqual(hookconfig.validate(config), [])
-        self.assertEqual(set(config["hooks"]), {"SessionStart", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd"})
+        self.assertEqual(set(config["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd"})
         self.assertLessEqual(config["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 1.5)
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as fh:
             shipped = json.load(fh)

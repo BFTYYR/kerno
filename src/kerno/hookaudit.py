@@ -17,7 +17,7 @@ from typing import List, Optional
 from kerno import __version__, hookconfig, installer
 
 _QUOTED = re.compile(r'"([^"]+)"')
-EVENT_ARGS = {"SessionStart": "session-start", "PreToolUse": "pre-tool", "PostToolUse": "post-tool", "PreCompact": "pre-compact", "SessionEnd": "session-end"}
+EVENT_ARGS = {"SessionStart": "session-start", "UserPromptSubmit": "user-prompt", "PreToolUse": "pre-tool", "PostToolUse": "post-tool", "PreCompact": "pre-compact", "SessionEnd": "session-end"}
 
 
 def settings_files(target: Optional[str]) -> List[Path]:
