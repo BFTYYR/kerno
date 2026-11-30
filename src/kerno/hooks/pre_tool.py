@@ -80,7 +80,7 @@ def commit_gate(payload: dict, command: str):
     kind, reason = found_reason
     cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "..", "bin", "kerno_cli.py")
     program = '"%s" "%s"' % (sys.executable.replace("\\", "/"), os.path.normpath(cli).replace("\\", "/")) if os.path.exists(cli) else "kerno"
-    run = "verify" if kind == "UNVERIFIED_IMPACT" else "verify --changed"
+    run = "verify" if kind in ("UNVERIFIED_IMPACT", "UNMAPPED_CHANGE") else "verify --changed"
     return kind, reason, "%s %s" % (program, run)
 
 

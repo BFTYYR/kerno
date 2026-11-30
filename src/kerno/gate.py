@@ -16,7 +16,7 @@ from kerno import config, project
 CODE_EXT = (".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".go", ".rs", ".html", ".css", ".scss", ".java", ".kt", ".cs", ".rb", ".php",
             ".c", ".h", ".cpp", ".hpp", ".swift", ".sql", ".sh", ".ps1")
 CODE_NAMES = ("dockerfile", "pyproject.toml", "package.json", "go.mod", "cargo.toml", "makefile")
-COLUMNS = ("last_code_edit_at", "last_edited_files_json", "last_green_verify_at", "last_green_command", "required_tests_json", "passed_tests_json", "edited_files_json")
+COLUMNS = ("last_code_edit_at", "last_edited_files_json", "last_green_verify_at", "last_green_command", "required_tests_json", "passed_tests_json", "edited_files_json", "last_full_green_at")
 
 
 def is_code_file(path: str) -> bool:
@@ -88,13 +88,17 @@ def index_entries(gitdir: str):
         yield name.decode("utf-8", errors="replace"), mtime, size
 
 
-def newest_change(root: str, gitdir: str):
-    """(modification time, path) of the newest code file that changed since git last saw it; (0.0, "") when nothing did."""
+CONFIG_EXT = (".json", ".yml", ".yaml", ".toml", ".ini", ".cfg")
+
+
+def newest_change(root: str, gitdir: str, changes: list = None):
+    """(modification time, path) of the newest code file that changed since git last saw it; (0.0, "") when nothing did. ``changes`` collects
+    every changed code AND configuration file."""
     moved = _head_moved_at(gitdir)
     folders = {}
     try:
         for name, mtime, size in index_entries(gitdir):
-            if is_code_file(name):
+            if is_code_file(name) or (changes is not None and name.lower().endswith(CONFIG_EXT)):
                 folder, _, base = name.rpartition("/")
                 folders.setdefault(folder, {})[base] = (mtime, size)
     except (OSError, ValueError, IndexError, struct.error):
@@ -109,8 +113,12 @@ def newest_change(root: str, gitdir: str):
                         continue
                     info = entry.stat()
                     differs = (info.st_size & 0xFFFFFFFF) != known[1] or int(info.st_mtime) != known[0]
-                    if (differs or (moved and info.st_mtime > moved + 1)) and info.st_mtime > newest:
-                        newest, found = info.st_mtime, (folder + "/" if folder else "") + entry.name
+                    if differs or (moved and info.st_mtime > moved + 1):
+                        rel = (folder + "/" if folder else "") + entry.name
+                        if changes is not None:
+                            changes.append(rel)
+                        if info.st_mtime > newest and is_code_file(rel):
+                            newest, found = info.st_mtime, rel
         except OSError:
             continue
     return newest, found
@@ -127,6 +135,49 @@ def _names(text) -> list:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
+def _looks_like_test(rel: str) -> bool:
+    low = "/" + rel.lower()
+    base = low.rsplit("/", 1)[-1]
+    return "/tests/" in low or "/test/" in low or base.startswith("test_") or base.endswith(("_test.py", "_test.go")) or ".test." in base or ".spec." in base
+
+
+def unmapped(owner, root: str, files: list) -> list:
+    """Changed files that no test reaches through the persisted graph or a ``.kerno/impact.json`` rule. Empty when there is no warm graph (nothing
+    is claimed without knowledge)."""
+    candidates = [f for f in files if not _looks_like_test(f) and not f.startswith((".github/", ".claude/", ".kerno/")) and not f.lower().endswith((".md", ".lock"))]
+    path = os.path.join(config.home_str(), "kerno.sqlite")
+    if not candidates or not os.path.isfile(path):
+        return []
+    import sqlite3
+    lonely = []
+    try:
+        conn = sqlite3.connect(path, timeout=0.2)
+        try:
+            if not conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' LIMIT 1", (owner.repo_id,)).fetchone():
+                return []
+            for rel in candidates[:20]:
+                # the file itself, whoever NAMES it (one hop), then only import chains
+                reached = conn.execute("WITH RECURSIVE reach(f) AS (SELECT ? UNION SELECT source FROM import_edges WHERE repo_id = ? AND target = ? AND kind = 'ref' "
+                                       "UNION SELECT e.source FROM import_edges e JOIN reach r ON e.target = r.f WHERE e.repo_id = ? AND e.kind = 'import') "
+                                       "SELECT f FROM reach", (rel, owner.repo_id, rel, owner.repo_id)).fetchall()
+                if not any(_looks_like_test(row[0]) for row in reached if row[0] != rel):
+                    lonely.append(rel)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    if lonely and os.path.isfile(os.path.join(root, ".kerno", "impact.json")):
+        import fnmatch
+        import json
+        try:
+            with open(os.path.join(root, ".kerno", "impact.json"), encoding="utf-8-sig") as fh:
+                watched = [str(r["watch"]) for r in json.load(fh)["rules"] if r.get("tests")]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            watched = []
+        lonely = [f for f in lonely if not any(fnmatch.fnmatch(f, w) or fnmatch.fnmatch(f, w.replace("**/", "")) for w in watched)]
+    return lonely
+
+
 def verdict(cwd: str):
     """None when there is nothing to prove or the proof is fresh, else (kind, sentence). ``UNVERIFIED_IMPACT``: tests that reach the edited files
     have not passed. ``STALE_EVIDENCE``: code changed after the last passing run."""
@@ -140,13 +191,22 @@ def verdict(cwd: str):
     if missing:
         shown = ", ".join(missing[:4]) + (" (+%d more)" % (len(missing) - 4) if len(missing) > 4 else "")
         return "UNVERIFIED_IMPACT", "tests that reach the edited files have not passed: " + shown
-    changed, name = newest_change(root, gitdir)
+    changes: list = []
+    changed, name = newest_change(root, gitdir, changes)
     recorded = state.get("last_code_edit_at") or 0.0
     changed_at = max(recorded, changed)
-    if not changed_at:
-        return None                                   # no code was touched: a docs-only commit needs no test run
+    if not changed_at and not changes:
+        return None                                   # nothing but documents was touched: a docs-only commit needs no test run
     green = state.get("last_green_verify_at")
-    if green and green >= changed_at - 0.01:
-        return None
+    if not changed_at or (green and green >= changed_at - 0.01):
+        full = state.get("last_full_green_at")
+        if full and full >= changed_at - 0.01:
+            return None
+        edited = _names(state.get("edited_files_json"))
+        lonely = unmapped(owner, root, sorted(set(changes) | set(edited)))
+        if not lonely:
+            return None
+        return "UNMAPPED_CHANGE", "no test is linked to %s%s; run the whole suite or map it in .kerno/impact.json" % (
+            ", ".join(lonely[:3]), " (+%d more)" % (len(lonely) - 3) if len(lonely) > 3 else "")
     what = name or (_names(state.get("last_edited_files_json")) or ["code"])[0]
     return "STALE_EVIDENCE", "%s changed %s" % (what, "and nothing has passed since" if green else "and no passing verification is recorded for this branch")

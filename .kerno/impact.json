@@ -1,0 +1,8 @@
+{
+  "rules": [
+    {"watch": "src/kerno/commands/*.md", "tests": ["tests/test_commands_contract.py", "tests/test_v030_apex_workflow.py"]},
+    {"watch": "src/kerno/rules/*.md", "tests": ["tests/test_v030_apex_workflow.py"]},
+    {"watch": ".github/workflows/*.yml", "tests": ["tests/test_v130_steel_dome.py"]},
+    {"watch": "benchmarks/packaging_smoke.py", "tests": ["tests/test_v110_apex_public.py"]}
+  ]
+}

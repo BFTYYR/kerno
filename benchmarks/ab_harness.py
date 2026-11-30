@@ -150,26 +150,78 @@ def markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
-def live_haiku() -> int:
-    """One real task, twice, with a real model: reads the billed token usage. Costs money; never run by tests."""
+LIVE_CAP_USD = 0.20
+
+
+def _tasks() -> list:
+    """(name, files, prompt, check script). Each check exits 0 only when the task was really done."""
+    noisy = ["tests/test_mod_%03d.py::test_case_%02d PASSED [%2d%%]" % (i % 150, i % 50, i % 100) for i in range(1100)]
+    log_runner = ("import sys\nfrom billing import total\nfor line in open('noise.txt', encoding='utf-8'):\n    sys.stdout.write(line)\n"
+                  "got = total([10, 20])\nif got != 30:\n    print('E       AssertionError: total([10, 20]) returned %s, expected 30' % got)\n    sys.exit(1)\nprint('ok')\n")
+    log = {"noise.txt": "\n".join(noisy) + "\n", "run_tests.py": log_runner, "billing.py": "def total(items):\n    return sum(items) - 1\n"}
+    callers = {"pkg/__init__.py": "", "pkg/price.py": "def price(amount):\n    return round(amount * 1.2, 2)\n"}
+    callers.update({"pkg/user_%02d.py" % i: "from pkg.price import price\n\n\ndef run_%02d():\n    return price(%d)\n" % (i, 10 + i) for i in range(12)})
+    signature_check = ("import importlib, inspect\nfrom pkg.price import price\nassert 'rate' in inspect.signature(price).parameters\n"
+                       "assert inspect.signature(price).parameters['rate'].default is inspect.Parameter.empty\n"
+                       "for i in range(12):\n    assert getattr(importlib.import_module('pkg.user_%02d' % i), 'run_%02d' % i)() == round((10 + i) * 1.2, 2)\n")
+    rules = []
+    for i in range(620):
+        rules.append("def rule_%03d(order):\n    return order.get('field_%03d', 0) + %d\n" % (i, i, i))
+    rules[431] = "def shipping_fee(order):\n    # free shipping from 500 and above\n    return 0 if order['total'] > 500 else 39\n"
+    big = {"rules.py": "\n".join(rules) + "\n"}
+    return [
+        ("1 find a bug in a noisy 60 KB log", log, "Run `python run_tests.py`, find the real bug and fix it in the source. Keep the answer to one line.",
+         "from billing import total\nassert total([10, 20]) == 30\nassert total([1]) == 1\n"),
+        ("2 change a signature with 12 callers", callers,
+         "Change pkg/price.py so that price takes a required second parameter `rate` (price(amount, rate) returns round(amount * rate, 2)) and update every caller to pass 1.2. One line answer.",
+         signature_check),
+        ("3 one-line fix in a 55 KB file", big, "In rules.py shipping must be free from 500 AND ABOVE (a total of exactly 500 pays nothing). Fix it. One line answer.",
+         "from rules import shipping_fee\nassert shipping_fee({'total': 500}) == 0\nassert shipping_fee({'total': 499}) == 39\nassert shipping_fee({'total': 501}) == 0\n"),
+    ]
+
+
+def live_haiku(report_path: str = "") -> int:
+    """Three real tasks, each without and with Kerno, with a real model. Spends money (hard cap); never run by tests."""
     base = Path(os.path.realpath(tempfile.mkdtemp(prefix="kerno_live_ab_")))
     lab = Lab(base)
-    rows = ["RATE_%04d = %d" % (i, i * 7) for i in range(900)]
-    rows[640] = "SPECIAL_RATE_CODE = 'ZX-81'"
+    spent, rows = 0.0, []
     try:
-        for label, install in (("without kerno", False), ("with kerno", True)):
-            root = lab.repo(label.replace(" ", "_"), {"rates.py": "\n".join(rows) + "\n"})
-            if install:
-                lab.kerno(root, "install", "--scope", "project", "--target", str(root))
-            done = subprocess.run(["claude", "-p", "What is SPECIAL_RATE_CODE in rates.py? Answer with the value only.", "--model", "haiku", "--permission-mode", "auto",
-                                   "--setting-sources", "project", "--output-format", "json", "--max-turns", "8"], cwd=root, capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
-            data = json.loads(done.stdout.decode("utf-8", errors="replace") or "{}")
-            usage = data.get("usage") or {}
-            print("%-14s turns=%s input=%s cache_read=%s cache_write=%s output=%s usd=%s answer_ok=%s" % (
-                label, data.get("num_turns"), usage.get("input_tokens"), usage.get("cache_read_input_tokens"), usage.get("cache_creation_input_tokens"),
-                usage.get("output_tokens"), data.get("total_cost_usd"), "ZX-81" in str(data.get("result"))))
+        for number, (name, files, prompt, check) in enumerate(_tasks(), 1):
+            for arm in ("A without", "B with"):
+                if spent >= LIVE_CAP_USD:
+                    print("cost cap %.2f USD reached: remaining runs skipped" % LIVE_CAP_USD)
+                    break
+                root = lab.repo("t%d_%s" % (number, arm[0]), dict(files, **{".gitignore": ".claude/\n__pycache__/\n"}))
+                environ = dict(os.environ, KERNO_HOME=str(base / ("home_%d%s" % (number, arm[0]))))
+                if arm.startswith("B"):
+                    subprocess.run([sys.executable, CLI, "install", "--scope", "project", "--target", str(root)], cwd=root, env=environ, check=True, capture_output=True, timeout=120)
+                else:
+                    environ["KERNO_DISABLED"] = "1"
+                started = time.perf_counter()
+                done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto", "--setting-sources", "project", "--output-format", "json",
+                                       "--max-turns", "30"], cwd=root, env=environ, capture_output=True, timeout=420, stdin=subprocess.DEVNULL)
+                seconds = time.perf_counter() - started
+                try:
+                    data = json.loads(done.stdout.decode("utf-8", errors="replace"))
+                except ValueError:
+                    data = {}
+                usage = data.get("usage") or {}
+                (base / "check.py").write_text(check, encoding="utf-8")
+                verdict = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); exec(open(r'%s', encoding='utf-8').read())" % (base / "check.py")],
+                                         cwd=root, capture_output=True, timeout=60).returncode
+                usd = float(data.get("total_cost_usd") or 0.0)
+                spent += usd
+                row = {"task": name, "arm": arm, "input": usage.get("input_tokens", 0), "cache_read": usage.get("cache_read_input_tokens", 0),
+                       "cache_write": usage.get("cache_creation_input_tokens", 0), "output": usage.get("output_tokens", 0), "turns": data.get("num_turns", 0),
+                       "seconds": round(seconds, 1), "usd": round(usd, 5), "passed": verdict == 0}
+                rows.append(row)
+                print("%-36s %-9s in=%-6d cache_read=%-7d cache_write=%-6d out=%-5d turns=%-3d %6.1fs usd=%.5f %s" % (
+                    name, arm, row["input"], row["cache_read"], row["cache_write"], row["output"], row["turns"], row["seconds"], row["usd"], "PASS" if row["passed"] else "FAIL"), flush=True)
     finally:
         shutil.rmtree(base, ignore_errors=True)
+    print("total spent: $%.4f (cap $%.2f)" % (spent, LIVE_CAP_USD))
+    if report_path:
+        Path(report_path).write_text(json.dumps({"rows": rows, "usd": spent}, indent=2), encoding="utf-8")
     return 0
 
 
@@ -181,7 +233,7 @@ def main(argv=None) -> int:
     ns = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if ns.live_haiku:
-        return live_haiku()
+        return live_haiku(ns.json)
     report = measure()
     print(markdown(report))
     if ns.json:

@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.3.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.4.0.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -48,6 +48,7 @@ The log in step 1 is synthetic and extremely repetitive; expect far smaller rati
 - **External models are denied per repository until you allow them:** `kerno llm allow`. A local Ollama needs no permission. An agent that tries to run `llm allow` is stopped to ask you.
 - **Impact-linked evidence:** after an edit Kerno records which test files reach it; a commit warns (`standard`) or is blocked (`strict`) until those tests pass. A filtered run (`-k`, `::`, `-x`) does not count.
 - **Quiet router:** nothing for small requests; at most one short hint for a clearly heavy one (`KERNO_ROUTER=off`).
+- **Unmapped changes are not silently green:** a changed code or config file that no test reaches warns (blocks in `strict`) until the whole suite passes.
 - **`kerno doctor --selftest`** exercises five mechanisms on temporary data.
 
 ### What it saves, honestly
@@ -66,7 +67,7 @@ Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
 ## Impact and the evidence gate
 
-- `kerno impact src/billing.py` lists the files that import it (two levels), the lines that mention it and the tests that reach it. It reads imports only: a lower bound.
+- `kerno impact src/billing.py` lists the files that import it (two levels), the lines that mention it and the tests that reach it. It follows imports, counts a file named in a string for one hop, and reads optional rules from `.kerno/impact.json`: still a lower bound.
 - **Evidence gate:** if code changed after the last passing run, `git commit` / `gh pr create` from the agent gets a warning; with `--profile strict` it is blocked until `kerno verify --changed` passes. It checks that something passed after the change, not that the right thing was tested.
 
 `pip install .` also provides a `kerno` command. Profiles: `--profile minimal` (shield only), `standard` (default), `strict`.
@@ -182,7 +183,7 @@ capsules are keyed by worktree and branch.
 - `verify --changed` runs no types and no tests.
 - The shield sees only the agent's `Bash` and `PowerShell` tool calls: commands you type yourself (or other shell tools) are not gated.
 - Go and Rust symbols come from line-based patterns, not a parser: unusual formatting is missed.
-- `kerno impact` takes ~40 ms on a small repository and ~140 ms warm (16 s the first time) on a 1,900-file one; `kerno map --warm` pays the first time once.
+- `kerno impact` takes ~40 ms on a small repository and ~180 ms warm (20 s the first time) on a 1,900-file one; `kerno map --warm` pays the first time once.
 - On careful, targeted work the fixed cost can exceed the saving (see the table above).
 - The evidence gate adds ~0.15 s to `git commit` commands on a 1,900-file repository.
 - The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.

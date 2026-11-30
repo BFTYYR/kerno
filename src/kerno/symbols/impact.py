@@ -17,9 +17,10 @@ from typing import Dict, List, Optional
 
 from kerno import db, project
 from kerno.shield import redactor
-from kerno.symbols import indexer
+from kerno.symbols import indexer, refs
 
-MAX_FILES = 4000
+MAX_FILES = 12000
+GRAPH_VERSION = "v3"        # bump when what is cached per file changes: everything is then re-read once
 _JS_IMPORT = re.compile(r"""(?:\bimport\s+(?:[\w*${}\s,]+?\sfrom\s+)?|\bexport\s+[\w*${}\s,]+?\sfrom\s+|\brequire\s*\(\s*|\bimport\s*\(\s*)['"]([^'"\n]+)['"]""")
 _GO_BLOCK = re.compile(r"^import\s*\((.*?)^\)", re.MULTILINE | re.DOTALL)
 _GO_SINGLE = re.compile(r'^import\s+(?:[\w.]+\s+)?"([^"]+)"', re.MULTILINE)
@@ -35,11 +36,11 @@ def is_test(rel: str) -> bool:
             or ".test." in base or ".spec." in base)
 
 
-def extract(lang: str, source: str) -> List[str]:
+def extract(lang: str, source: str, tree=None) -> List[str]:
     """Raw import specifications. Python: ``module`` or ``.relative`` / ``module:name``."""
     if lang == "py":
         out = []
-        for node in ast.walk(ast.parse(source)):
+        for node in ast.walk(tree if tree is not None else ast.parse(source)):
             if isinstance(node, ast.Import):
                 out += [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -74,7 +75,7 @@ def snapshot(root: str) -> Dict[str, tuple]:
                         if os.name == "nt" and getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:
                             continue                                   # junction: it can loop back into the tree
                         stack.append((entry.path, prefix + name + "/"))
-                    elif indexer.lang_of(name) and not name.endswith(".d.ts") and not entry.is_symlink():
+                    elif (indexer.lang_of(name) or name.endswith(refs.ASSET_EXT)) and not name.endswith(".d.ts") and not entry.is_symlink():
                         info = entry.stat()
                         found[prefix + name] = (info.st_mtime_ns, info.st_size)
         except OSError:
@@ -83,12 +84,17 @@ def snapshot(root: str) -> Dict[str, tuple]:
 
 
 def _parse(root: str, rel: str, size: int) -> list:
-    if size > indexer.MAX_FILE_BYTES:
+    lang = indexer.lang_of(rel)
+    if size > indexer.MAX_FILE_BYTES or not (lang or rel.endswith(refs.SOURCE_ONLY)):
         return []
     try:
         with open(os.path.join(root, rel), "r", encoding="utf-8", errors="replace") as fh:
             source = fh.read()
-        return [] if indexer.looks_minified(source) else extract(indexer.lang_of(rel), source)[:300]
+        if indexer.looks_minified(source):
+            return []
+        tree = ast.parse(source) if lang == "py" else None
+        found = extract(lang, source, tree)[:300] if lang else []
+        return found + refs.reference_specs(rel, source, tree)
     except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return []
 
@@ -169,12 +175,16 @@ def _edges_for(sources, imports: Dict[str, list], files: set, root: str) -> list
     except OSError:
         go_module = ""
     edges = []
+    by_name = refs.basenames(files)
     for rel in sources:
         for spec in imports.get(rel, ()):
-            edges += [(rel, target) for target in _resolve(rel, spec, files, modules, by_dir, go_module) if target != rel]
+            if spec.startswith("ref:"):
+                edges += [(rel, target, "ref") for target in refs.resolve(rel, spec[4:], files, by_name)]
+            elif indexer.lang_of(rel):
+                edges += [(rel, target, "import") for target in _resolve(rel, spec, files, modules, by_dir, go_module) if target != rel]
         if rel.endswith("_test.go"):                                   # a Go test sees its package without importing it
             folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
-            edges += [(rel, t) for t in by_dir.get(folder, []) if t.endswith(".go") and not t.endswith("_test.go")]
+            edges += [(rel, t, "import") for t in by_dir.get(folder, []) if t.endswith(".go") and not t.endswith("_test.go")]
     return edges
 
 
@@ -186,7 +196,10 @@ def refresh(repo_id: str, root: str, path=None) -> dict:
         cached = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT rel_path, mtime_ns, file_size FROM file_imports WHERE repo_id=?", (repo_id,))}
         changed = [rel for rel, stamp in current.items() if cached.get(rel) != stamp]
         removed = [rel for rel in cached if rel not in current]
-        built = conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' LIMIT 1", (repo_id,)).fetchone() is not None
+        built = conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' AND target=? LIMIT 1", (repo_id, GRAPH_VERSION)).fetchone() is not None
+        if not built:
+            cached, changed_all = {}, list(current)          # written by an older version: read everything once
+            changed = changed_all
         result = {"files": len(current), "parsed": len(changed), "removed": len(removed), "rebuilt": False}
         if not changed and not removed and built:
             return result
@@ -201,12 +214,12 @@ def refresh(repo_id: str, root: str, path=None) -> dict:
                 # the set of files changed: what an unchanged file's import resolves to may have changed too (no file is reopened for this)
                 imports = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT rel_path, imports_json FROM file_imports WHERE repo_id=?", (repo_id,))}
                 conn.execute("DELETE FROM import_edges WHERE repo_id=?", (repo_id,))
-                edges = _edges_for(files, imports, files, root) + [("", "")]
+                edges = _edges_for(files, imports, files, root) + [("", GRAPH_VERSION, "marker")]
                 result["rebuilt"] = True
             else:
                 conn.executemany("DELETE FROM import_edges WHERE repo_id=? AND source=?", [(repo_id, rel) for rel in changed])
                 edges = _edges_for(changed, fresh, files, root)
-            conn.executemany("INSERT INTO import_edges(repo_id, source, target) VALUES (?,?,?)", [(repo_id, s, t) for s, t in set(edges)])
+            conn.executemany("INSERT INTO import_edges(repo_id, source, target, kind) VALUES (?,?,?,?)", [(repo_id, s, t, k) for s, t, k in set(edges)])
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -216,14 +229,19 @@ def refresh(repo_id: str, root: str, path=None) -> dict:
         conn.close()
 
 
-def graph(repo_id: str, root: str, path=None) -> Dict[str, set]:
-    """file -> the files that import it."""
+def graph(repo_id: str, root: str, path=None, named: Optional[dict] = None) -> Dict[str, set]:
+    """file -> the files that import it. ``named`` (if given) is filled with file -> files that name it in a string."""
     refresh(repo_id, root, path)
     conn = db.connect(path)
     try:
         reverse: Dict[str, set] = {r[0]: set() for r in conn.execute("SELECT rel_path FROM file_imports WHERE repo_id=?", (repo_id,))}
-        for target, source in conn.execute("SELECT target, source FROM import_edges WHERE repo_id=? AND target<>''", (repo_id,)):
-            reverse.setdefault(target, set()).add(source)
+        for target, source, kind in conn.execute("SELECT target, source, kind FROM import_edges WHERE repo_id=? AND source<>''", (repo_id,)):
+            if kind == "ref":
+                reverse.setdefault(target, set())
+                if named is not None:
+                    named.setdefault(target, set()).add(source)
+            else:
+                reverse.setdefault(target, set()).add(source)
     finally:
         conn.close()
     return reverse
@@ -232,7 +250,7 @@ def graph(repo_id: str, root: str, path=None) -> Dict[str, set]:
 def is_warm(repo_id: str, path=None) -> bool:
     conn = db.connect(path)
     try:
-        return conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' LIMIT 1", (repo_id,)).fetchone() is not None
+        return conn.execute("SELECT 1 FROM import_edges WHERE repo_id=? AND source='' AND target=? LIMIT 1", (repo_id, GRAPH_VERSION)).fetchone() is not None
     finally:
         conn.close()
 
@@ -277,7 +295,8 @@ def analyze(targets: List[str], depth: int = 2, cwd: Optional[str] = None, path=
     started = time.perf_counter()
     owner = project.resolve(cwd)
     root = owner.root if owner.in_git else os.path.realpath(cwd or os.getcwd())
-    reverse = graph(owner.repo_id, root, path)
+    named: dict = {}
+    reverse = graph(owner.repo_id, root, path, named)
     known = {os.path.normcase(f): f for f in reverse}
     files, symbols, unknown = [], [], []
     for target in targets:
@@ -288,6 +307,9 @@ def analyze(targets: List[str], depth: int = 2, cwd: Optional[str] = None, path=
         match = next((known[os.path.normcase(c)] for c in candidates if os.path.normcase(c) in known), None)
         if match:
             files.append(match)
+            continue
+        if os.path.isfile(absolute) and not candidates[0].startswith(".."):
+            files.append(candidates[0])              # not parsed (a document, say): declared rules may still link tests to it
             continue
         indexer.scan(owner.repo_id, root, "", path)
         conn = db.connect(path)
@@ -301,22 +323,33 @@ def analyze(targets: List[str], depth: int = 2, cwd: Optional[str] = None, path=
         else:
             unknown.append(target)
     files = list(dict.fromkeys(files))
+    mentions = sorted({source for f in files for source in named.get(f, ())} - set(files))      # one hop, never chained
     reach = _walk(reverse, files, depth)
+    for source, level in _walk(reverse, mentions, depth - 1).items():
+        reach.setdefault(source, level + 1)
     dependents = sorted((f for f, level in reach.items() if level), key=lambda f: (reach[f], f))
     everything = _walk(reverse, files, 25)                            # tests may sit several imports away
+    for source, level in _walk(reverse, mentions, 24).items():
+        everything.setdefault(source, level + 1)
     stems = {f.rsplit("/", 1)[-1].rsplit(".", 1)[0] for f in files} - {"__init__", "index", "mod", "lib", "main"}
     named = [f for f in reverse if is_test(f) and any(f.rsplit("/", 1)[-1].startswith(("test_%s." % s, "%s_test." % s, "%s.test." % s, "%s.spec." % s)) for s in stems)]
-    tests = sorted(set([f for f in everything if is_test(f)] + named), key=lambda f: (everything.get(f, 99), f))
+    rules, warning = refs.declared(root)
+    mapped = []
+    if rules:
+        from kerno.audit import _pattern_regex
+        mapped = refs.declared_tests(rules, list(everything) + files, list(reverse), _pattern_regex)
+    tests = sorted(set([f for f in everything if is_test(f)] + named + mapped), key=lambda f: (everything.get(f, 99), f))
     names = symbols or sorted(stems)
     references = _references(root, [f for f in dependents if f in reverse], names, max_references) if names else []
     return {"targets": files, "symbols": symbols, "unknown": unknown, "root": root,
             "blast_radius": [{"file": f, "depth": reach[f]} for f in dependents], "references": references, "affected_tests": tests,
+            "warnings": [warning] if warning else [],
             "ms": round((time.perf_counter() - started) * 1000, 1)}
 
 
 def render(report: dict, limit: int = 3000) -> str:
     if not report["targets"]:
-        return "kerno impact: %s is not a source file or symbol of this repository." % ", ".join(report["unknown"] or ["that"])
+        return "kerno impact: %s is not a file or symbol of this repository." % ", ".join(report["unknown"] or ["that"])
     lines = ["kerno impact | %s | %d dependent file(s), %d test file(s) | %.0f ms" % (
         ", ".join(report["targets"][:4]), len(report["blast_radius"]), len(report["affected_tests"]), report["ms"])]
     for item in report["blast_radius"][:25]:
@@ -327,6 +360,7 @@ def render(report: dict, limit: int = 3000) -> str:
         lines.append("references:")
         lines += ["  " + r for r in report["references"]]
     lines.append("affected tests: " + (", ".join(report["affected_tests"][:15]) or "none found: add one before changing behaviour"))
+    lines += ["warning: " + w for w in report.get("warnings", [])]
     if report["unknown"]:
         lines.append("unknown: " + ", ".join(report["unknown"]))
     text = "\n".join(lines)

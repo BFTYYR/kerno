@@ -353,18 +353,57 @@ def phase_affected_tests(root: str, files, timeout: float = TEST_TIMEOUT) -> Pha
     wanted = [t for t in wanted if t.endswith(".py") and os.path.isfile(os.path.join(root, t))]
     if not wanted:
         return skip("tests", "no Python test reaches the changed files")
-    from kerno.runner import executor
-    if _have_module("pytest"):
-        command = [sys.executable, "-m", "pytest", "-q"] + wanted
-    else:
-        command = [sys.executable, "-m", "unittest"] + wanted
-    record = executor.run_recorded(command, None, timeout, cwd=root, prove=False)
-    detail = "%d affected test file(s), exit %s" % (len(wanted), record.code)
-    if record.code != 0:
-        detail += "\n" + "\n".join([ln.rstrip()[:160] for ln in record.summary.splitlines() if ln.strip()][-4:])
-        return Phase("tests", "FAIL", detail, record.duration_ms)
+    workers = _workers(len(wanted))
+    started = time.perf_counter()
+    results = _run_test_files(root, wanted, workers, timeout)
+    elapsed = (time.perf_counter() - started) * 1000
+    failed = [r for r in results if r[1] != 0]
+    slowest = ", ".join("%s %.0fs" % (r[0].rsplit("/", 1)[-1], r[2]) for r in sorted(results, key=lambda r: -r[2])[:3])
+    detail = "%d affected test file(s), %d worker(s), exit %s; slowest: %s" % (len(wanted), workers, failed[0][1] if failed else 0, slowest)
+    if failed:
+        for name, code, _seconds, output in failed[:3]:
+            tail = [ln.rstrip()[:160] for ln in output.splitlines() if ln.strip()][-4:]
+            detail += "\n%s (exit %s)\n%s" % (name, code, "\n".join(tail))
+        return Phase("tests", "FAIL", detail, elapsed)
     _covered(root, wanted)
-    return Phase("tests", "PASS", detail, record.duration_ms)
+    return Phase("tests", "PASS", detail, elapsed)
+
+
+def _workers(files: int) -> int:
+    try:
+        asked = int(os.environ.get("KERNO_VERIFY_WORKERS", "0"))
+    except ValueError:
+        asked = 0
+    if asked > 0:
+        return min(asked, 8)
+    return min(4, os.cpu_count() or 2) if files >= 3 else 1
+
+
+def _run_test_files(root: str, wanted: list, workers: int, timeout: float) -> list:
+    """(file, exit code, seconds, output) per test file, each in its own process. Parallel workers get their own TMP and KERNO_HOME, so two of them
+    never fight over one temporary folder or database (a source of false failures on Windows)."""
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+    from kerno.runner import executor
+    base = tempfile.mkdtemp(prefix="kerno_w%d_" % os.getpid())
+    runner = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"] if _have_module("pytest") else [sys.executable, "-m", "unittest"]
+
+    def one(item):
+        index, name = item
+        extra = {}
+        if workers > 1:
+            folder = os.path.join(base, "w%d" % index)
+            os.makedirs(folder, exist_ok=True)
+            extra = {"TMP": folder, "TEMP": folder, "TMPDIR": folder, "KERNO_HOME": os.path.join(folder, "kerno_home")}
+        began = time.perf_counter()
+        code, output, _ms = executor.execute(runner + [name], None, timeout, root, extra_env=extra)
+        return name, code, time.perf_counter() - began, output
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(one, enumerate(wanted)))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def _covered(root: str, tests) -> bool:
@@ -483,9 +522,9 @@ def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=()
 
 def _affected_tests(root: str, files) -> list:
     try:
-        from kerno.symbols import impact, indexer
-        sources = [f for f in files if indexer.lang_of(f)]
-        if not sources:
+        from kerno.symbols import impact, indexer, refs
+        sources = list(files)
+        if not any(indexer.lang_of(f) or f.endswith(refs.ASSET_EXT) for f in sources):
             return []
         report = impact.analyze([os.path.join(root, f) for f in sources[:40]], cwd=root, max_references=0)
         return sorted(set(report["affected_tests"]) | {f for f in sources if impact.is_test(f)})

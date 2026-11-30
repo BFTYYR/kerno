@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.0
+
+- **Impact graph, three layers:** (A) string references to real repository files, including `os.path.join` and `/` assembled paths, link scripts, templates and configs to tests with no configuration; (B) `.kerno/impact.json` glob rules (broken file: warning, ignored); (C) **`UNMAPPED_CHANGE`**: a changed code or config file that no test reaches is not silently green until the whole suite passes (warn; block in `strict`). Migration 12.
+- **Parallel affected tests** in `verify --changed --affected-tests`: up to 4 workers, each with its own `TMP` and `KERNO_HOME`; `KERNO_VERIFY_WORKERS=1` for one; the slowest files are reported.
+- Prompt router stays silent on long or pasted prompts. Shorter fold header; passing lines of verbose test runs are counted; CLI writes LF on Windows. Migration 13.
+- **Live A/B** (`ab_harness.py --live-haiku`): three tasks with and without Kerno; results in `docs/EVIDENCE.md`.
+
 ## v1.3.0
 
 - After release: the packaging smoke test compares paths case-insensitively on Windows (CI, Python 3.10).

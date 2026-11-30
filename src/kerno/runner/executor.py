@@ -56,9 +56,11 @@ def _kill_tree(proc: "subprocess.Popen") -> None:
             proc.kill()
 
 
-def execute(argv: Optional[List[str]] = None, shell_command: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT, cwd: Optional[str] = None):
+def execute(argv: Optional[List[str]] = None, shell_command: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT, cwd: Optional[str] = None,
+            extra_env: Optional[dict] = None):
     """Run the command; returns ``(exit_code, merged_output_text, duration_ms)``. stdout and stderr are merged in order."""
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", LC_ALL=os.environ.get("LC_ALL", "C.UTF-8"))
+    env.update(extra_env or {})
     kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL, "env": env, "cwd": cwd}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP

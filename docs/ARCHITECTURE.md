@@ -67,10 +67,22 @@ Denied per repository by default (`kerno llm allow`); a loopback Ollama is exemp
 cost caps. One request and one JSON answer (`scout` may retry once). Secret-looking files are never read. Screenshots cannot be redacted; `eye` also checks
 the repository the image comes from. A capability table decides what each provider may be sent.
 
+## Impact layers (1.4)
+
+1. **Static imports** (Python, JS/TS, Go, Rust), followed transitively.
+2. **References**: a string literal (or an `os.path.join` / `/` chain) naming exactly one real file of the repository. Counted for **one hop** and never
+   chained, because chains reached most of a large test suite.
+3. **Declared rules** in `.kerno/impact.json`: `{"rules": [{"watch": "templates/**/*.html", "tests": ["tests/test_pages*.py"]}]}`. A broken file warns.
+
+A changed code or config file that none of them links to a test is `UNMAPPED_CHANGE` until the whole suite passes (warn; block in `strict`;
+`KERNO_ALLOW_UNVERIFIED=1` overrides). Documents never trigger it.
+
+Affected test files run one process each, up to four at once, each with its own `TMP` and `KERNO_HOME` (`KERNO_VERIFY_WORKERS=1` for one).
+
 ## Measured position
 
 See [`EVIDENCE.md`](EVIDENCE.md). In short: large savings against dumping raw output and whole files; on careful, targeted work the fixed cost can exceed
-the saving. No comparison with a live model on real tasks has been run yet.
+the saving. One live comparison (three synthetic tasks, one run each) was cheaper in total only because of one task.
 
 ## Known limitations
 
@@ -85,4 +97,5 @@ the saving. No comparison with a live model on real tasks has been run yet.
 
 1.0 core and open-source packaging · 1.0.1 branch-isolated specs, safe search, Go/Rust symbols, hook repair · 1.1 installable entry point, evidence gate,
 `impact`, dry runs, demo · 1.2 default-deny external models, persisted graph, impact-linked evidence, router, self-test, A/B harness · 1.3 wiring and
-hollow-code phases, git pre-commit, one entry path, safer migration.
+hollow-code phases, git pre-commit, one entry path, safer migration · 1.4
+three-layer impact, `UNMAPPED_CHANGE`, parallel affected tests, live A/B.

@@ -22,7 +22,10 @@ def setup_utf8() -> list:
     for name in ("stdin", "stdout", "stderr"):
         stream = getattr(sys, name, None)
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            if name == "stdin":
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")   # Windows would add a byte per line
         except (AttributeError, ValueError, OSError):
             failed.append(name)
     return failed

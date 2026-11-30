@@ -135,7 +135,7 @@ def _unfold_hint(raw, command, result, cwd) -> str:
     if run_id is None:
         return "full output not saved"
     from kerno import hookconfig
-    return '%s query "<term>" --id %d | --id %d --lines A-B' % (hookconfig.cli_prefix(), run_id, run_id)
+    return '%s query "<term>" --id %d (or --lines A-B)' % (hookconfig.cli_prefix(), run_id)
 
 
 def _fold(payload: dict):

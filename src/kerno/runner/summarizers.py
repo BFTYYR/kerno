@@ -259,7 +259,14 @@ def _gate(lines: list[str]) -> list[str]:
     return _generic(kept + tail)
 
 
+_PASS_LINE = re.compile(r"^\S+::.+ PASSED(\s+\[\s*\d+%\])?\s*$")   # one passing test of a verbose run: a count says the same
+
+
 def _generic(lines: list[str]) -> list[str]:
+    quiet = [ln for ln in lines if not _PASS_LINE.match(ln)]
+    passed = len(lines) - len(quiet)
+    if passed >= 5:
+        lines = [f"[{passed} passing test lines skipped]"] + quiet
     dedup: list[str] = []
     run = 1
     for ln in lines:

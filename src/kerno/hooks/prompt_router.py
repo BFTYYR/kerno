@@ -13,6 +13,7 @@ from kerno import config
 
 MAX_LINE = 140
 SCAN_CHARS = 4000
+LONG_PROMPT = 1200        # a pasted spec or log mentions every keyword: say nothing
 # Turkish and English. A kind fires only when a word of EVERY one of its groups is present.
 KINDS = (
     ("debug", 25, (("hata", "error", "exception", "traceback", "bug", "çalışmıyor", "calismiyor", "patlıyor", "bozuk", "fails", "failing", "crash"),
@@ -31,7 +32,7 @@ KINDS = (
 def route(prompt: str):
     """(kind, line) or None."""
     text = " ".join(prompt[:SCAN_CHARS].replace("İ", "i").lower().split())
-    if not text or text.startswith("/"):
+    if not text or text.startswith("/") or len(prompt) > LONG_PROMPT or "<pasted_content" in prompt:
         return None
     padded = text + " "
     for kind, minimum, groups, line in KINDS:

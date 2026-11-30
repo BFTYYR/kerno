@@ -233,6 +233,14 @@ MIGRATIONS = (
         "ALTER TABLE verification_state ADD COLUMN passed_tests_json TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE verification_state ADD COLUMN edited_files_json TEXT NOT NULL DEFAULT '[]'",
     )),
+    (12, (
+        # v1.4.0: when the WHOLE suite last passed (the only proof for a file no test is mapped to).
+        "ALTER TABLE verification_state ADD COLUMN last_full_green_at REAL",
+    )),
+    (13, (
+        # a string reference is weaker than an import: it counts for one hop only, so the kind must be known
+        "ALTER TABLE import_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'import'",
+    )),
 )
 LATEST = MIGRATIONS[-1][0]
 

@@ -72,9 +72,7 @@ def _json(names) -> str:
 def tests_reaching(owner, name: str) -> list:
     """Test files that depend on ``name`` according to the persisted graph; [] when the graph is not available cheaply (a lower bound, never a guess)."""
     try:
-        from kerno.symbols import impact, indexer
-        if not indexer.lang_of(name):
-            return []
+        from kerno.symbols import impact
         if not impact.is_warm(owner.repo_id) and len(impact.snapshot(owner.root)) > SMALL_REPOSITORY:
             return []
         report = impact.analyze([os.path.join(owner.root, name)], cwd=owner.root, max_references=0)
@@ -169,12 +167,21 @@ def record_green(cwd: Optional[str], command: str, started_at: float) -> bool:
     if owner is None:
         return False
     from kerno.shield import redactor
-    return _upsert(owner, {"last_green_verify_at": started_at, "last_green_command": redactor.redact(command)[:200]})
+    values = {"last_green_verify_at": started_at, "last_green_command": redactor.redact(command)[:200]}
+    if is_full_suite(command):
+        values["last_full_green_at"] = started_at
+    return _upsert(owner, values)
+
+
+def is_full_suite(command: str) -> bool:
+    """``kerno verify`` (with its tests) or an unfiltered run of the whole suite."""
+    probe = "somewhere/test_probe.py"
+    return command == "kerno verify" or covered_tests(command.replace("kerno run -- ", ""), [probe]) == [probe]
 
 
 def record_red(cwd: Optional[str]) -> bool:
     owner = _owner(cwd)
-    return bool(owner) and _upsert(owner, {"last_green_verify_at": None, "last_green_command": ""})
+    return bool(owner) and _upsert(owner, {"last_green_verify_at": None, "last_green_command": "", "last_full_green_at": None})
 
 
 def stale(cwd: str) -> Optional[str]:
