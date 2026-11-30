@@ -15,7 +15,15 @@ from __future__ import annotations
 
 import os
 
-READ_GUARD_BYTES = 40 * 1024          # raw Read of a bigger file without offset/limit is refused
+READ_GUARD_BYTES = 120 * 1024         # raw Read of a bigger file without offset/limit is refused (KERNO_READ_GUARD_BYTES overrides)
+
+
+def read_guard_bytes() -> int:
+    try:
+        value = int(os.environ.get("KERNO_READ_GUARD_BYTES", "0"))
+    except ValueError:
+        return READ_GUARD_BYTES
+    return value if value > 0 else READ_GUARD_BYTES
 
 _SECRET_HINTS = ("id_", "pem", "credential", "secret", "token", ".netrc", "p12", "pfx", "ppk", "p8", "jks", "keystore", ".key", ".env")
 _BASH_VERBS = ("rm", "rmdir", "rd", "remove-item")
@@ -160,7 +168,7 @@ def check_read_size(path, tool_input):
         size = os.stat(path).st_size
     except OSError:
         return None
-    if size <= READ_GUARD_BYTES:
+    if size <= read_guard_bytes():
         return None
     from kerno import hookconfig                  # deny path only: the extra import costs nothing on the hot path
     cli = hookconfig.absolute_cli()

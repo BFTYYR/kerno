@@ -79,15 +79,27 @@ A changed code or config file that none of them links to a test is `UNMAPPED_CHA
 
 Affected test files run one process each, up to four at once, each with its own `TMP` and `KERNO_HOME` (`KERNO_VERIFY_WORKERS=1` for one).
 
+## Context meter and read guard (1.4.1)
+
+The nudge reads the last `usage` from the tail of the transcript. Window, first match wins: `KERNO_CONTEXT_WINDOW`; `CLAUDE_CODE_DISABLE_1M_CONTEXT`
+(200K); usage above 200K or `[1m]` (1M); a model id Claude Code runs at 1M without a suffix (1M); else 200K. Hooks are given no window size, so a new model
+family or a gateway alias needs this list or the variable updated.
+
+A blind `Read` is redirected above 120 KB (about 30K tokens). The reasoning is that an extra turn resends the whole prefix and can cost more than a
+mid-size file; the live runs did **not** test it, because the model never read blindly (see `EVIDENCE.md`).
+
+Latency targets without a background process: warm `impact` and the commit gate at most 250 ms on Windows, 100 ms on Linux and macOS (not measured there).
+
 ## Measured position
 
 See [`EVIDENCE.md`](EVIDENCE.md). In short: large savings against dumping raw output and whole files; on careful, targeted work the fixed cost can exceed
-the saving. One live comparison (three synthetic tasks, one run each) was cheaper in total only because of one task.
+the saving. Repeated live runs (four small synthetic tasks, three runs each) showed no net saving: +4% cost and +37% time at the median.
 
 ## Known limitations
 
 - Heuristics catch accidents, not adversaries. A person can always bypass a local gate.
-- The commit gate does not see new files that were neither added to git nor written with the agent's edit tools.
+- The commit gate does not see new files that were neither added to git nor written with the agent's edit tools, nor a file edited before the last commit
+  and staged after it by a command typed outside the agent (it compares the tree with the index and the last commit time, not with `HEAD`).
 - The hollow-code rules can be satisfied by a weak assertion; they find absence, not quality.
 - The git pre-commit runs the working tree, not a staged snapshot; with a wide change it runs many tests and takes as long as they do.
 - On a 1,900-file repository warm `impact` and the commit gate remain above their targets (see `EVIDENCE.md`).

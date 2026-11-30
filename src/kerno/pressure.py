@@ -1,15 +1,15 @@
 """Context pressure meter and a spam-free compaction nudge.
 
-* Window size: ``KERNO_WINDOW_TOKENS`` if set; else 200,000; once the OBSERVED context exceeds 200,000 the window is 1,000,000 (a 200K assumption on a
-  1M session would shout "100%" for hundreds of thousands of tokens).
-* Observed context: ``context_tokens`` when the payload carries it (SessionStart on resume does), else the last assistant ``usage`` found in the tail of
-  the session transcript (input + cache creation + cache read + output; verified against ``context_tokens``: 32,600 vs 31-35K).
-* Thresholds are locked per window regime: 200K -> suggest at 55% (~110K), critical at 75% (~150K); 1M -> suggest at 35% (~350K), critical at 55% (~550K).
-  A 1M session does not wait for 650K.
-* Nudge: at most once per threshold per session and window regime, returned as PostToolUse ``additionalContext`` (one calm line). The "suggest" nudge is
-  HELD until a phase boundary so it never lands in the middle of editing code: the first Edit/Write after an exploration streak (3+ Read/Grep/Glob),
-  or a ``kerno run`` that went fail -> pass (``mark_boundary``). The "critical" nudge is never held. State lives in ``<KERNO_HOME>/pressure/<session>.json``;
-  compaction, /clear and SessionEnd forget it, and a drop below 35% of the window re-arms it.
+* Window size, first match wins: ``KERNO_CONTEXT_WINDOW`` (or ``KERNO_WINDOW_TOKENS``); ``CLAUDE_CODE_DISABLE_1M_CONTEXT`` -> 200,000; observed context
+  above 200,000 or ``[1m]`` in the configured model -> 1,000,000; the transcript's model id is one Claude Code runs at 1M without a suffix (Fable and
+  Mythos, Sonnet 5+, Haiku 5.5+, Opus 4.7+) -> 1,000,000; else 200,000. The model rule matters after a compaction, when usage alone looks like 200K.
+* Observed context: ``context_tokens`` when the payload carries it, else the last assistant ``usage`` in the tail of the session transcript (input +
+  cache creation + cache read + output). No usage -> no percentage is claimed and nothing is said.
+* Thresholds: suggest at 70%, firm at 75%, of whichever window applies.
+* Nudge: at most once per threshold per session and window regime, returned as PostToolUse ``additionalContext`` (one calm line with the real percentage
+  and both numbers). The "suggest" nudge is HELD until a phase boundary so it never lands in the middle of editing code: the first Edit/Write after an
+  exploration streak (3+ Read/Grep/Glob), or a ``kerno run`` that went fail -> pass (``mark_boundary``). The firm nudge is never held. State lives in
+  ``<KERNO_HOME>/pressure/<session>.json``; compaction, /clear and SessionEnd forget it, and a drop below 35% of the window re-arms it.
 
 Imports stay light (no ``re``/``json``/``pathlib``): this runs after every tool call.
 """
@@ -20,28 +20,79 @@ import os
 
 BASE_WINDOW = 200_000
 BIG_WINDOW = 1_000_000
-THRESHOLDS_200K = (55, 75)
-THRESHOLDS_1M = (35, 55)
-THRESHOLDS = THRESHOLDS_200K            # kept for callers that import the old name
+THRESHOLDS = (70, 75)
 REARM_BELOW = 35
+QUIET_BELOW = (THRESHOLDS[0] - 10) * BASE_WINDOW // 100        # under this no window can be near a threshold: nothing else is looked at
 READ_TOOLS = ("Read", "Grep", "Glob")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 EXPLORATION_STREAK = 3
-TAIL_BYTES = 262_144
+TAIL_BYTES = (65_536, 262_144)                                 # the small tail almost always holds the last usage line
 
 
-def window_tokens(observed=None) -> int:
-    try:
-        override = int(os.environ.get("KERNO_WINDOW_TOKENS", "0"))
-    except ValueError:
-        override = 0
-    if override > 0:
+def _env_window() -> int:
+    for name in ("KERNO_CONTEXT_WINDOW", "KERNO_WINDOW_TOKENS"):
+        try:
+            value = int(os.environ.get(name, "0"))
+        except ValueError:
+            continue
+        if value > 0:
+            return value
+    return 0
+
+
+def native_1m(model) -> bool:
+    """Model ids Claude Code runs with a 1M window without a ``[1m]`` suffix (code.claude.com/docs/en/model-config, read 2026-11-30)."""
+    if not isinstance(model, str) or "claude-" not in model:
+        return False
+    parts = model.split("claude-", 1)[1].split("[")[0].split("-")
+    if parts[0] in ("fable", "mythos"):
+        return True
+    numbers = []
+    for part in parts[1:3]:
+        if not (part.isdigit() and len(part) <= 2):            # a date suffix is not a minor version
+            break
+        numbers.append(int(part))
+    if not numbers:
+        return False
+    version = (numbers[0], numbers[1] if len(numbers) > 1 else 0)
+    first = {"sonnet": (5, 0), "haiku": (5, 5), "opus": (4, 7)}.get(parts[0])
+    return first is not None and version >= first
+
+
+def _settings(cwd) -> dict:
+    """``model`` and the 1M switch from the environment and the user and project settings files (nearest wins)."""
+    from kerno import fastjson
+    found = {"model": os.environ.get("ANTHROPIC_MODEL", ""), "disable": os.environ.get("CLAUDE_CODE_DISABLE_1M_CONTEXT", "")}
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    paths = [os.path.join(cwd, ".claude", name) for name in ("settings.local.json", "settings.json")] if cwd else []
+    for path in paths + [os.path.join(config_dir, "settings.json")]:
+        try:
+            with open(path, "rb") as fh:
+                data = fastjson.loads(fh.read(1_000_000).decode("utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        env = data.get("env") if isinstance(data.get("env"), dict) else {}
+        found["model"] = found["model"] or str(data.get("model") or env.get("ANTHROPIC_MODEL") or "")
+        found["disable"] = found["disable"] or str(env.get("CLAUDE_CODE_DISABLE_1M_CONTEXT") or "")
+    return found
+
+
+def window_tokens(observed=None, model=None, cwd=None) -> int:
+    override = _env_window()
+    if override:
         return override
-    return BIG_WINDOW if (observed or 0) > BASE_WINDOW else BASE_WINDOW
+    settings = _settings(cwd)
+    if settings["disable"].strip().lower() not in ("", "0", "false"):
+        return BASE_WINDOW
+    if (observed or 0) > BASE_WINDOW or "[1m]" in (settings["model"] + str(model or "")).lower() or native_1m(model or settings["model"]):
+        return BIG_WINDOW
+    return BASE_WINDOW
 
 
 def thresholds_for(window: int):
-    return THRESHOLDS_1M if window > 400_000 else THRESHOLDS_200K
+    return THRESHOLDS
 
 
 def _usage_total(usage) -> int:
@@ -53,35 +104,50 @@ def _usage_total(usage) -> int:
     return total
 
 
-def observed_tokens(payload: dict):
+def _last_usage(path: str):
+    """(tokens, model) of the last main-chain assistant message, reading only the end of the file."""
+    from kerno import fastjson
+    for tail_bytes in TAIL_BYTES:
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - tail_bytes))
+                tail = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return None, None
+        for line in reversed(tail.splitlines()):
+            if '"usage"' not in line or '"isSidechain":true' in line.replace(" ", ""):
+                continue
+            try:
+                record = fastjson.loads(line)
+            except ValueError:
+                continue
+            message = record.get("message") if isinstance(record, dict) else None
+            if isinstance(message, dict) and record.get("type") == "assistant" and isinstance(message.get("usage"), dict):
+                total = _usage_total(message["usage"])
+                if total > 0:
+                    return total, message.get("model")
+        if size <= tail_bytes:
+            break
+    return None, None
+
+
+def observed(payload: dict):
+    """(tokens or None, model id or None)."""
     direct = payload.get("context_tokens")
+    model = payload.get("model") if isinstance(payload.get("model"), str) else None
     if isinstance(direct, int) and direct > 0:
-        return direct
+        return direct, model
     path = payload.get("transcript_path")
     if not isinstance(path, str) or not path:
-        return None
-    from kerno import fastjson
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            fh.seek(max(0, size - TAIL_BYTES))
-            tail = fh.read().decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    for line in reversed(tail.splitlines()):
-        if '"usage"' not in line or '"isSidechain":true' in line.replace(" ", ""):
-            continue
-        try:
-            record = fastjson.loads(line)
-        except ValueError:
-            continue
-        message = record.get("message") if isinstance(record, dict) else None
-        if isinstance(message, dict) and record.get("type") == "assistant" and isinstance(message.get("usage"), dict):
-            total = _usage_total(message["usage"])
-            if total > 0:
-                return total
-    return None
+        return None, model
+    total, seen_model = _last_usage(path)
+    return total, seen_model or model
+
+
+def observed_tokens(payload: dict):
+    return observed(payload)[0]
 
 
 def _state_path(session_id) -> str:
@@ -167,8 +233,8 @@ def _fmt(tokens: int) -> str:
     return "%.1fM" % (tokens / 1_000_000) if tokens >= 1_000_000 else "%dK" % round(tokens / 1000)
 
 
-def message(threshold: int, observed: int, window: int, critical: bool = False) -> str:
-    where = "[kerno] Context is at ~%d%% (%s of %s tokens)." % (threshold, _fmt(observed), _fmt(window))
+def message(percent: int, tokens: int, window: int, critical: bool = False) -> str:
+    where = "[kerno] Context is at ~%d%% (%s of %s tokens)." % (percent, _fmt(tokens), _fmt(window))
     if critical:
         return where + " Wrap up the current step, then /compact to keep the same task or /clear to start a new one."
     return where + " This is a good boundary (a step finished): run /compact before starting something new."
@@ -180,18 +246,19 @@ def _kind(tool) -> str:
 
 def advise(payload: dict):
     """One calm line at the right moment, else None. Never raises. See the module docstring for the phase-boundary rule."""
-    observed = observed_tokens(payload)
-    if not observed:
+    tokens, model = observed(payload)
+    if not tokens:
         return None
-    window = window_tokens(observed)
-    levels = thresholds_for(window)
-    percent = observed * 100 / window
     session_id = payload.get("session_id")
-    if session_id and percent < levels[0] - 10:
+    if session_id and tokens < QUIET_BELOW:
         idle = _load(session_id)
         if not idle.get("pending") and not idle.get("fired"):
-            return None                                    # hot path: no project lookup (it imports subprocess) far from any threshold
-    scope = scope_of(payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
+            return None                                    # hot path: no settings or project lookup far from any threshold
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    window = window_tokens(tokens, model, cwd)
+    levels = thresholds_for(window)
+    percent = tokens * 100 / window
+    scope = scope_of(cwd)
     session_id = session_id or ("wt-" + scope)
     state = _load(session_id)
     same = state.get("window") == window
@@ -216,13 +283,13 @@ def advise(payload: dict):
         top = max(crossed)
         critical = top == levels[-1]
         if critical or boundary:
-            message_out = message(top, observed, window, critical)
+            message_out = message(int(percent), tokens, window, critical)
             fired = sorted(set(fired) | {t for t in levels if t <= top})
             pending = 0
         else:
             pending = top                                  # held until a phase boundary (or the critical level)
     elif pending and boundary and pending not in fired:
-        message_out = message(pending, observed, window, False)
+        message_out = message(int(percent), tokens, window, False)
         fired = sorted(set(fired) | {t for t in levels if t <= pending})
         pending = 0
     _save(session_id, {"window": window, "fired": fired, "pending": pending, "reads": reads, "kind": kind, "seen": stamp or int(state.get("seen", 0))})

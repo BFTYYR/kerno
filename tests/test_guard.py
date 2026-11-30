@@ -52,14 +52,14 @@ class PathGuardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             big, small = os.path.join(tmp, "big.log"), os.path.join(tmp, "small.log")
             with open(big, "wb") as fh:
-                fh.write(b"x" * (41 * 1024))
+                fh.write(b"x" * (121 * 1024))
             with open(small, "wb") as fh:
-                fh.write(b"x" * (39 * 1024))
+                fh.write(b"x" * (119 * 1024))
             with open(os.path.join(tmp, "p.png"), "wb") as fh:
-                fh.write(b"x" * (80 * 1024))
+                fh.write(b"x" * (200 * 1024))
             v = guard.evaluate("Read", {"file_path": big})
             self.assertEqual(v.kind, "deny")
-            self.assertIn("41 KB", v.reason)
+            self.assertIn("121 KB", v.reason)
             self.assertIsNone(guard.evaluate("Read", {"file_path": big, "limit": 100}))
             self.assertIsNone(guard.evaluate("Read", {"file_path": big, "offset": 5}))
             self.assertIsNone(guard.evaluate("Read", {"file_path": small}))

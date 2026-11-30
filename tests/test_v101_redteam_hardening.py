@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from kerno import budget, db, doctor, doctor_fix, hookaudit, hookconfig, pressure, project, worktree  # noqa: E402
+from kerno.hooks import lifecycle  # noqa: E402
 from kerno.llm import client, prompts  # noqa: E402
 from kerno.memory import events, notes, specs  # noqa: E402
 from kerno.runner import search, store  # noqa: E402
@@ -82,19 +83,19 @@ class BranchIsolationTest(TwoWorktrees):
 
 class PressureScopeTest(Env):
     def payload(self, cwd, session=None, tool="Edit"):
-        data = {"context_tokens": 120_000, "tool_name": tool, "cwd": cwd}
+        data = {"context_tokens": 144_000, "tool_name": tool, "cwd": cwd}
         return dict(data, session_id=session) if session else data
 
     def test_state_and_boundary_are_not_shared_between_sessions_or_repositories(self):
         os.environ.pop("KERNO_WINDOW_TOKENS", None)
         one, two = make_repo(self.tmp, "one"), make_repo(self.tmp, "two")
         for where, session in ((one, "s1"), (two, "s2"), (one, None), (two, None)):
-            self.assertIsNone(pressure.advise(self.payload(where, session)))           # 60%: held
+            self.assertIsNone(pressure.advise(self.payload(where, session)))           # 72%: held
         pressure.mark_boundary(pressure.scope_of(one))                                 # a fail -> pass in repository one only
         self.assertIsNone(pressure.advise(self.payload(two, "s2", "Bash")))
         self.assertIsNone(pressure.advise(self.payload(two, None, "Bash")))
-        self.assertIn("~55%", pressure.advise(self.payload(one, "s1", "Bash")))
-        self.assertIn("~55%", pressure.advise(self.payload(one, None, "Bash")))        # no session id: keyed by work tree + branch
+        self.assertIn("~72%", pressure.advise(self.payload(one, "s1", "Bash")))
+        self.assertIn("~72%", pressure.advise(self.payload(one, None, "Bash")))        # no session id: keyed by work tree + branch
 
 
 class SessionAndWorktreeTest(TwoWorktrees):
@@ -263,7 +264,8 @@ class MaintenanceTest(Env):
         conn.execute("INSERT INTO telemetry_events(created_at, component, action) VALUES (?, 'x', 'ancient')", (old,))
         conn.close()
         repo = make_repo(self.tmp, "r")
-        self.assertEqual(self.hook("session-end", {"cwd": repo, "reason": "other"}, cwd=repo).returncode, 0)
+        with mock.patch.object(project, "DEADLINE", project.DEADLINE), mock.patch.object(lifecycle, "SESSION_END_BUDGET", 60.0):              # maintenance only runs when time is left: a slow CI runner skips it
+            self.assertEqual(lifecycle.session_end({"cwd": repo, "reason": "other"}), 0)
         conn = db.connect()
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM telemetry_events WHERE action='ancient'").fetchone()[0], 0)
         conn.close()

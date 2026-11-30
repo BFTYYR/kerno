@@ -297,8 +297,8 @@ class PressureTest(Env):
             os.environ.pop("KERNO_WINDOW_TOKENS", None)
 
     def test_thresholds_are_locked_per_window_regime(self):
-        self.assertEqual(pressure.thresholds_for(200_000), (55, 75))
-        self.assertEqual(pressure.thresholds_for(1_000_000), (35, 55))
+        self.assertEqual(pressure.thresholds_for(200_000), (70, 75))
+        self.assertEqual(pressure.thresholds_for(1_000_000), (70, 75))
 
     def test_observed_tokens_from_transcript_ignores_subagent_lines_and_prefers_direct_field(self):
         path = self.transcript([40_000, 90_000], sidechain_last=999_999)
@@ -311,45 +311,44 @@ class PressureTest(Env):
         os.environ.pop("KERNO_WINDOW_TOKENS", None)
         self.assertIsNone(pressure.advise(self.payload(90_000)))                              # 45%: silent
         for _ in range(4):
-            self.assertIsNone(pressure.advise(self.payload(120_000, tool="Edit")))            # 60%, mid-edit: held, silent
-        out = self.explore_then_edit(121_000)                                                 # boundary: the held suggestion is delivered
+            self.assertIsNone(pressure.advise(self.payload(143_000, tool="Edit")))            # 71%, mid-edit: held, silent
+        out = self.explore_then_edit(144_000)                                                 # boundary: the held suggestion is delivered
         self.assertEqual([x is not None for x in out], [False, False, False, True])
-        self.assertIn("~55%", out[-1])
+        self.assertIn("~72%", out[-1])
         self.assertEqual(len(out[-1].splitlines()), 1)
-        self.assertEqual(self.explore_then_edit(122_000), [None] * 4)                         # never twice
+        self.assertEqual(self.explore_then_edit(145_000), [None] * 4)                         # never twice
 
     def test_critical_level_is_never_held_and_says_wrap_up(self):
         first = pressure.advise(self.payload(165_000, tool="Edit"))                           # 82% mid-edit: speaks anyway
-        self.assertIn("~75%", first)
+        self.assertIn("~82%", first)
         self.assertIn("/compact", first)
         self.assertIn("/clear", first)
         self.assertIsNone(pressure.advise(self.payload(166_000, tool="Edit")))
 
-    def test_1m_window_suggests_at_35_percent_not_at_650k(self):
+    def test_1m_window_is_silent_until_70_percent(self):
         os.environ["KERNO_WINDOW_TOKENS"] = "1000000"
         try:
-            self.assertIsNone(pressure.advise(self.payload(300_000, tool="Edit")))            # 30%: silent
-            self.assertIsNone(pressure.advise(self.payload(360_000, tool="Edit")))            # 36%, mid-edit: held
-            out = self.explore_then_edit(361_000)
-            self.assertIn("~35%", out[-1])
+            self.assertIsNone(pressure.advise(self.payload(600_000, tool="Edit")))            # 60%: silent
+            self.assertIsNone(pressure.advise(self.payload(710_000, tool="Edit")))            # 71%, mid-edit: held
+            out = self.explore_then_edit(712_000)
+            self.assertIn("~71%", out[-1])
             self.assertIn("1.0M", out[-1])
-            critical = pressure.advise(self.payload(560_000, tool="Edit"))
-            self.assertIn("~55%", critical)
+            self.assertIn("~76%", pressure.advise(self.payload(760_000, tool="Edit")))
         finally:
             os.environ.pop("KERNO_WINDOW_TOKENS", None)
 
     def test_kerno_run_fail_to_pass_is_a_boundary(self):
-        self.assertIsNone(pressure.advise(self.payload(120_000, tool="Edit")))                # 60%, held
-        self.assertIsNone(pressure.advise(self.payload(120_000, tool="Edit")))
+        self.assertIsNone(pressure.advise(self.payload(144_000, tool="Edit")))                # 72%, held
+        self.assertIsNone(pressure.advise(self.payload(144_000, tool="Edit")))
         pressure.mark_boundary()
-        self.assertIn("~55%", pressure.advise(self.payload(120_000, tool="Bash")))
+        self.assertIn("~72%", pressure.advise(self.payload(144_000, tool="Bash")))
 
     def test_200k_to_1m_switch_does_not_shout_100_percent_and_rearms(self):
         os.environ.pop("KERNO_WINDOW_TOKENS", None)
-        self.assertIn("~75%", pressure.advise(self.payload(170_000, tool="Edit")))
+        self.assertIn("~85%", pressure.advise(self.payload(170_000, tool="Edit")))
         self.assertIsNone(pressure.advise(self.payload(260_000, tool="Edit")))                # 26% of 1M: silent, no fake 130%
-        self.assertIsNone(pressure.advise(self.payload(360_000, tool="Edit")))                # 36% of 1M: held for a boundary
-        self.assertIn("~35%", self.explore_then_edit(361_000)[-1])
+        self.assertIsNone(pressure.advise(self.payload(710_000, tool="Edit")))                # 71% of 1M: held for a boundary
+        self.assertIn("~71%", self.explore_then_edit(712_000)[-1])
 
     def test_compaction_rearms_the_warning(self):
         self.assertIsNotNone(pressure.advise(self.payload(170_000)))
@@ -367,7 +366,7 @@ class PressureTest(Env):
         base = {"hook_event_name": "PostToolUse", "session_id": "proc-1", "transcript_path": path, "tool_name": "Read", "tool_input": {}, "tool_response": {}}
         first = self.hook("post-tool", base)
         out = json.loads(first.stdout.decode("utf-8"))["hookSpecificOutput"]
-        self.assertIn("~75%", out["additionalContext"])
+        self.assertIn("~82%", out["additionalContext"])
         self.assertNotIn("updatedToolOutput", out)
         self.assertEqual(self.hook("post-tool", base).stdout, b"")                            # second call: silent
         bash = dict(base, session_id="proc-2", tool_name="Bash", tool_input={"command": "make"},

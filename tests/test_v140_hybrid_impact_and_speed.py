@@ -136,7 +136,7 @@ class ParallelRunnerTest(Env):
         with mock.patch.dict(os.environ, {"KERNO_VERIFY_WORKERS": ""}):              # hermetic: the outer run may force one worker
             good = self.phase()
         self.assertEqual(good.status, "PASS", good.detail)                            # the same lock file name in four workers: no collision
-        self.assertIn("4 worker(s)", good.detail)
+        self.assertIn("%d worker(s)" % min(4, os.cpu_count() or 1), good.detail)    # the contract; macOS CI runners have three CPUs
         self.assertIn("slowest:", good.detail)
         with mock.patch.dict(os.environ, {"KERNO_VERIFY_WORKERS": "1"}):
             self.assertIn("1 worker(s)", self.phase().detail)

@@ -15,6 +15,8 @@ import json
 import os
 import re
 import shutil
+import sqlite3
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -150,7 +152,8 @@ def markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
-LIVE_CAP_USD = 0.20
+LIVE_CAP_USD = 0.25
+RUN_RESERVE_USD = 0.015                 # no run starts unless at least this much of the cap is left
 
 
 def _tasks() -> list:
@@ -169,59 +172,98 @@ def _tasks() -> list:
         rules.append("def rule_%03d(order):\n    return order.get('field_%03d', 0) + %d\n" % (i, i, i))
     rules[431] = "def shipping_fee(order):\n    # free shipping from 500 and above\n    return 0 if order['total'] > 500 else 39\n"
     big = {"rules.py": "\n".join(rules) + "\n"}
+    huge = ["def rule_%04d(order):\n    return order.get('field_%04d', 0) + %d\n" % (i, i, i) for i in range(2300)]
+    huge[1717] = "def loyalty_discount(order):\n    # ten percent from the third order on\n    return 10 if order['count'] > 3 else 0\n"
     return [
         ("1 find a bug in a noisy 60 KB log", log, "Run `python run_tests.py`, find the real bug and fix it in the source. Keep the answer to one line.",
          "from billing import total\nassert total([10, 20]) == 30\nassert total([1]) == 1\n"),
         ("2 change a signature with 12 callers", callers,
          "Change pkg/price.py so that price takes a required second parameter `rate` (price(amount, rate) returns round(amount * rate, 2)) and update every caller to pass 1.2. One line answer.",
          signature_check),
-        ("3 one-line fix in a 55 KB file", big, "In rules.py shipping must be free from 500 AND ABOVE (a total of exactly 500 pays nothing). Fix it. One line answer.",
+        ("3 one-line fix in a 41 KB file", big, "In rules.py shipping must be free from 500 AND ABOVE (a total of exactly 500 pays nothing). Fix it. One line answer.",
          "from rules import shipping_fee\nassert shipping_fee({'total': 500}) == 0\nassert shipping_fee({'total': 499}) == 39\nassert shipping_fee({'total': 501}) == 0\n"),
+        ("4 one rule in a 158 KB file", {"policy.py": "\n".join(huge) + "\n"},
+         "In policy.py the loyalty discount must apply from the third order ON (an order count of exactly 3 gets 10). Fix it. One line answer.",
+         "from policy import loyalty_discount\nassert loyalty_discount({'count': 3}) == 10\nassert loyalty_discount({'count': 2}) == 0\nassert loyalty_discount({'count': 4}) == 10\n"),
     ]
 
 
-def live_haiku(report_path: str = "") -> int:
-    """Three real tasks, each without and with Kerno, with a real model. Spends money (hard cap); never run by tests."""
+def _redirects(home: Path) -> int:
+    """How often the large-file read guard actually fired in one run."""
+    try:
+        conn = sqlite3.connect(str(home / "kerno.sqlite"))
+        try:
+            return conn.execute("SELECT COUNT(*) FROM telemetry_events WHERE component='pre_tool' AND action='redirect'").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 0
+
+
+def summarize(rows: list) -> list:
+    """One line per (task, arm): min / median / max cost and time, median tokens and turns, pass count, guard firings."""
+    out = []
+    for task, arm in sorted({(r["task"], r["arm"]) for r in rows}):
+        cell = [r for r in rows if r["task"] == task and r["arm"] == arm]
+        entry = {"task": task, "arm": arm, "runs": len(cell), "passed": sum(r["passed"] for r in cell), "redirects": sum(r["redirects"] for r in cell)}
+        for key in ("usd", "seconds", "turns", "input", "cache_read", "cache_write", "output"):
+            values = [r[key] for r in cell]
+            entry[key] = (min(values), statistics.median(values), max(values))
+        out.append(entry)
+    return out
+
+
+def live_haiku(report_path: str = "", runs: int = 1) -> int:
+    """Real tasks, each without and with Kerno, with a real model, ``runs`` times. Spends money (hard cap); never run by tests."""
     base = Path(os.path.realpath(tempfile.mkdtemp(prefix="kerno_live_ab_")))
     lab = Lab(base)
     spent, rows = 0.0, []
     try:
-        for number, (name, files, prompt, check) in enumerate(_tasks(), 1):
-            for arm in ("A without", "B with"):
-                if spent >= LIVE_CAP_USD:
-                    print("cost cap %.2f USD reached: remaining runs skipped" % LIVE_CAP_USD)
-                    break
-                root = lab.repo("t%d_%s" % (number, arm[0]), dict(files, **{".gitignore": ".claude/\n__pycache__/\n"}))
-                environ = dict(os.environ, KERNO_HOME=str(base / ("home_%d%s" % (number, arm[0]))))
-                if arm.startswith("B"):
-                    subprocess.run([sys.executable, CLI, "install", "--scope", "project", "--target", str(root)], cwd=root, env=environ, check=True, capture_output=True, timeout=120)
-                else:
-                    environ["KERNO_DISABLED"] = "1"
-                started = time.perf_counter()
-                done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto", "--setting-sources", "project", "--output-format", "json",
-                                       "--max-turns", "30"], cwd=root, env=environ, capture_output=True, timeout=420, stdin=subprocess.DEVNULL)
-                seconds = time.perf_counter() - started
-                try:
-                    data = json.loads(done.stdout.decode("utf-8", errors="replace"))
-                except ValueError:
-                    data = {}
-                usage = data.get("usage") or {}
-                (base / "check.py").write_text(check, encoding="utf-8")
-                verdict = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); exec(open(r'%s', encoding='utf-8').read())" % (base / "check.py")],
-                                         cwd=root, capture_output=True, timeout=60).returncode
-                usd = float(data.get("total_cost_usd") or 0.0)
-                spent += usd
-                row = {"task": name, "arm": arm, "input": usage.get("input_tokens", 0), "cache_read": usage.get("cache_read_input_tokens", 0),
-                       "cache_write": usage.get("cache_creation_input_tokens", 0), "output": usage.get("output_tokens", 0), "turns": data.get("num_turns", 0),
-                       "seconds": round(seconds, 1), "usd": round(usd, 5), "passed": verdict == 0}
-                rows.append(row)
-                print("%-36s %-9s in=%-6d cache_read=%-7d cache_write=%-6d out=%-5d turns=%-3d %6.1fs usd=%.5f %s" % (
-                    name, arm, row["input"], row["cache_read"], row["cache_write"], row["output"], row["turns"], row["seconds"], row["usd"], "PASS" if row["passed"] else "FAIL"), flush=True)
+        for attempt in range(1, runs + 1):
+            for number, (name, files, prompt, check) in enumerate(_tasks(), 1):
+                for arm in ("A without", "B with"):
+                    left = LIVE_CAP_USD - spent
+                    if left < RUN_RESERVE_USD:
+                        print("cost cap %.2f USD reached: run %d of task %d (%s) skipped" % (LIVE_CAP_USD, attempt, number, arm), flush=True)
+                        continue
+                    tag = "r%dt%d%s" % (attempt, number, arm[0])
+                    root = lab.repo(tag, dict(files, **{".gitignore": ".claude/\n__pycache__/\n"}))
+                    home = base / ("home_" + tag)
+                    environ = dict(os.environ, KERNO_HOME=str(home))
+                    if arm.startswith("B"):
+                        subprocess.run([sys.executable, CLI, "install", "--scope", "project", "--target", str(root)], cwd=root, env=environ, check=True, capture_output=True, timeout=120)
+                    else:
+                        environ["KERNO_DISABLED"] = "1"
+                    started = time.perf_counter()
+                    done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto", "--setting-sources", "project", "--output-format", "json",
+                                           "--max-turns", "30", "--max-budget-usd", "%.3f" % min(left, 0.05)], cwd=root, env=environ, capture_output=True, timeout=420,
+                                          stdin=subprocess.DEVNULL)
+                    seconds = time.perf_counter() - started
+                    try:
+                        data = json.loads(done.stdout.decode("utf-8", errors="replace"))
+                    except ValueError:
+                        data = {}
+                    usage = data.get("usage") or {}
+                    (base / "check.py").write_text(check, encoding="utf-8")
+                    verdict = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); exec(open(r'%s', encoding='utf-8').read())" % (base / "check.py")],
+                                             cwd=root, capture_output=True, timeout=60).returncode
+                    usd = float(data.get("total_cost_usd") or 0.0)
+                    spent += usd
+                    row = {"task": name, "arm": arm, "run": attempt, "input": usage.get("input_tokens", 0), "cache_read": usage.get("cache_read_input_tokens", 0),
+                           "cache_write": usage.get("cache_creation_input_tokens", 0), "output": usage.get("output_tokens", 0), "turns": data.get("num_turns", 0),
+                           "seconds": round(seconds, 1), "usd": round(usd, 5), "passed": verdict == 0, "redirects": _redirects(home) if arm.startswith("B") else 0,
+                           "models": sorted((data.get("modelUsage") or {}).keys())}
+                    rows.append(row)
+                    print("run %d | %-34s %-9s turns=%-3d %6.1fs usd=%.5f guard=%d %s" % (
+                        attempt, name, arm, row["turns"], row["seconds"], row["usd"], row["redirects"], "PASS" if row["passed"] else "FAIL"), flush=True)
+                    if report_path:                                # written after every run: an interrupted session keeps what it paid for
+                        Path(report_path).write_text(json.dumps({"rows": rows, "usd": spent, "summary": summarize(rows)}, indent=2), encoding="utf-8")
     finally:
         shutil.rmtree(base, ignore_errors=True)
+    for e in summarize(rows):
+        print("MEDIAN %-34s %-9s n=%d pass=%d usd %.5f / %.5f / %.5f  s %.1f / %.1f / %.1f  turns %s guard=%d" % (
+            e["task"], e["arm"], e["runs"], e["passed"], *e["usd"], *e["seconds"], e["turns"][1], e["redirects"]))
     print("total spent: $%.4f (cap $%.2f)" % (spent, LIVE_CAP_USD))
-    if report_path:
-        Path(report_path).write_text(json.dumps({"rows": rows, "usd": spent}, indent=2), encoding="utf-8")
     return 0
 
 
@@ -229,11 +271,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", default="")
     parser.add_argument("--markdown", default="")
-    parser.add_argument("--live-haiku", action="store_true", help="spend real money on one with/without comparison")
+    parser.add_argument("--live-haiku", action="store_true", help="spend real money on a with/without comparison")
+    parser.add_argument("--runs", type=int, default=1, help="repetitions of every live cell")
     ns = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if ns.live_haiku:
-        return live_haiku(ns.json)
+        return live_haiku(ns.json, max(1, ns.runs))
     report = measure()
     print(markdown(report))
     if ns.json:

@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.4.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.4.1.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -63,6 +63,9 @@ The log in step 1 is synthetic and extremely repetitive; expect far smaller rati
 Kerno's fixed cost per new chat: about 263 tokens (command descriptions).
 Net saving over the three tasks after that cost: **+33660 tokens against the naive way, -762 against the careful way** (estimates, bytes/4).
 
+In repeated live runs on four small tasks (Claude Haiku) Kerno saved money on one (noisy log) and cost more on one (multi-file edit); in total it was
++4% cost and +37% time. Use it for the guards and the evidence gate, not on a promise of savings.
+
 Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
 ## Impact and the evidence gate
@@ -76,10 +79,10 @@ Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
 | Piece | What you get |
 |---|---|
-| **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE`, before `git push --tags/--all/--mirror` or pushing a tag, and before editing linter or gate configs; refuses a blind `Read` of files over 40 KB. Never rewrites a command. |
+| **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE`, before `git push --tags/--all/--mirror` or pushing a tag, and before editing linter or gate configs; refuses a blind `Read` of files over 120 KB (`KERNO_READ_GUARD_BYTES`). Never rewrites a command. |
 | **Fold / unfold** (`PostToolUse`, `kerno query`) | Long `Bash` output is replaced after it ran: secrets masked, exit code and critical lines kept; the header names the command that brings hidden lines back (SQLite FTS5). |
 | **`kerno run -- <cmd>`** | Folds inside the command and keeps the real exit code, including for failing commands. |
-| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, `kerno session save/load` snapshots, a calm context-pressure nudge per session. `/clear` gets nothing. |
+| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, `kerno session save/load` snapshots, a context nudge at 70% / 75% of the model's real window (200K or 1M). `/clear` gets nothing. |
 | **Symbols** (`kerno map`, `kerno sym`) | A repository map (<= 3,500 characters) and "where is this defined" for Python, JS/TS, Go and Rust. Skips junctions, build folders and minified bundles. Never executes code. |
 | **Instincts** | A rule becomes a candidate only on evidence (fail, then pass). Nothing reaches the model until you approve it. |
 | **Spec capsules** (`kerno spec`) | The agreed goal of THIS branch survives compaction and new chats as one block (<= 450 characters); parallel worktrees do not see each other's. |

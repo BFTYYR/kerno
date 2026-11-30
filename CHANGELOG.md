@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.1
+
+- **Context meter:** the window now follows the model (`claude-*` ids Claude Code runs at 1M, `[1m]`, `CLAUDE_CODE_DISABLE_1M_CONTEXT`,
+  `KERNO_CONTEXT_WINDOW`). Before, a 1M session fell back to "200K" after a compaction and was told it was 75% full. The line shows the real percentage and
+  both numbers. Nudges at 70% (held for a phase boundary) and 75%.
+- **Read guard:** a blind `Read` is redirected above 120 KB instead of 40 KB (`KERNO_READ_GUARD_BYTES`).
+- **Live A/B** repeated (`--runs 3`, four tasks, guard firings counted). No net saving: +4% median cost, +37% time. The task formerly labelled "55 KB" is 41 KB.
+- Test fix: the parallel-runner test assumed four CPUs and failed on macOS CI; the session-end maintenance test no longer depends on how fast the runner is.
+
 ## v1.4.0
 
 - **Impact graph, three layers:** (A) string references to real repository files, including `os.path.join` and `/` assembled paths, link scripts, templates and configs to tests with no configuration; (B) `.kerno/impact.json` glob rules (broken file: warning, ignored); (C) **`UNMAPPED_CHANGE`**: a changed code or config file that no test reaches is not silently green until the whole suite passes (warn; block in `strict`). Migration 12.
