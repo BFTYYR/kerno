@@ -6,6 +6,9 @@
 - **`eye` hardening:** real image sizes read with `struct` (PNG IHDR, JPEG SOF0-SOF3); the model is asked for a region and an optional percent box, never pixels; boxes are validated and clipped and pixel positions are removed from free text; explicit `low_contrast_text` check; WCAG ratios are stated to be out of scope.
 - **`distill`** verified live on synthetic evidence: drafts stay candidates.
 - `kerno --help` exits 0; installed (wheel) copies name `python -m kerno` instead of a missing script path.
+- **`audit` follows BuildKit ignore rules:** `<Dockerfile>.dockerignore` wins; otherwise the context-root `.dockerignore`. The build context is read off the `COPY` lines, and a re-included folder that does not exclude `.env` (or SQLite files that exist) is a gap. `.dockerignore` patterns are matched segment-wise.
+- **Shield:** `git push --tags | --all | --mirror | --follow-tags` and explicit tag pushes now ask first (`standard`, `strict`).
+- End-to-end workflow test through the real CLI and hooks.
 - Open-source packaging: `SECURITY.md`, updated `CONTRIBUTING.md`, rewritten `README.md`, benchmarks re-measured. Internal notes about private projects removed from the documents.
 
 ## v0.4.0

@@ -6,7 +6,6 @@ Score = 100 - 25 per CRITICAL - 10 per HIGH - 3 per WARN, counting at most ``PER
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import re
@@ -142,18 +141,35 @@ def check_tracked(root: Path, tracked: List[str]) -> List[Finding]:
     return out
 
 
+def _pattern_regex(pattern: str):
+    """One .dockerignore pattern as a regex: ``*`` and ``?`` stay inside a path segment, ``**/`` spans any depth (also zero)."""
+    out, index = [], 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        else:
+            ch = pattern[index]
+            out.append("[^/]*" if ch == "*" else "[^/]" if ch == "?" else re.escape(ch))
+            index += 1
+    try:
+        return re.compile("".join(out) + r"\Z")
+    except re.error:
+        return None
+
+
 def _ignored_by(patterns: List[str], rel: str) -> bool:
-    """Approximation of .dockerignore matching: later lines win, ``!`` re-includes, a directory pattern covers its content."""
+    """Later lines win, ``!`` re-includes, a pattern that matches a directory covers its content."""
     verdict = False
     parts = rel.split("/")
     prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
     for raw in patterns:
         negate = raw.startswith("!")
-        pattern = raw.lstrip("!").strip().rstrip("/").lstrip("/")
-        if not pattern:
-            continue
-        variants = [pattern] + ([pattern[3:]] if pattern.startswith("**/") else [])
-        if any(fnmatch.fnmatchcase(prefix, variant) for prefix in prefixes for variant in variants):
+        compiled = _pattern_regex(raw.lstrip("!").strip().rstrip("/").lstrip("/"))
+        if compiled is not None and compiled.pattern != r"\Z" and any(compiled.match(prefix) for prefix in prefixes):
             verdict = not negate
     return verdict
 
@@ -171,23 +187,87 @@ def _folders(root: Path, depth: int = 2) -> List[Path]:
     return found
 
 
+def _copy_sources(text: str) -> List[str]:
+    """Sources of ``COPY`` / ``ADD`` that come from the build context (not from another stage, not a URL)."""
+    out = []
+    for line in text.replace("\\\n", " ").splitlines():
+        words = line.split()
+        if len(words) < 3 or words[0].upper() not in ("COPY", "ADD") or any(w.startswith("--from") for w in words):
+            continue
+        args = [w.strip('[]",') for w in words[1:] if not w.startswith("--")]
+        out += [a for a in args[:-1] if a and "://" not in a and "$" not in a]
+    return out
+
+
+def _build_layouts(root: Path, folder: Path, sources: List[str]):
+    """Possible (context directory, directories whose content reaches the image) pairs. The context is read off the COPY sources; if they fit
+    both the Dockerfile's folder and the repository root (or neither), both are returned."""
+    def clean(source):
+        return source.replace("\\", "/").lstrip("/").split("*", 1)[0].rstrip("/") or "."
+
+    names = [clean(s) for s in sources]
+    in_folder = sum(1 for n in names if (folder / n).exists())
+    in_root = sum(1 for n in names if (root / n).exists())
+    contexts = [folder] if folder == root or in_folder > in_root else [root] if in_root > in_folder else [folder, root]
+    layouts = []
+    for context in contexts:
+        home = os.path.relpath(folder, context).replace("\\", "/")
+        copied = {"" if home == "." else home + "/"}
+        copied |= {n + "/" for n in names if n != "." and (context / n).is_dir()}
+        if "." in names:
+            copied.add("")
+        layouts.append((context, sorted(copied)))
+    return layouts
+
+
+def _present(folder: Path, test) -> bool:
+    for count, (current, dirs, files) in enumerate(os.walk(folder)):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "venv", ".venv", "__pycache__")]
+        if any(test(os.path.relpath(os.path.join(current, name), folder).replace("\\", "/")) for name in files):
+            return True
+        if count > 400:
+            return False
+    return False
+
+
+def _required_probes(folder: Path) -> List[tuple]:
+    """(label, sample path relative to a copied directory) that the ignore file has to exclude."""
+    probes = [(".env", ".env")]
+    if _present(folder, lambda rel: rel.endswith((".sqlite", ".sqlite3", ".db")) or ".sqlite" in rel):
+        probes.append(("*.sqlite*", "x.sqlite"))
+    data = folder / "data"
+    if data.is_dir() and any(f.suffix == ".json" for f in data.iterdir()):
+        probes.append(("data/*.json", "data/example.json"))
+    return probes
+
+
+def _gaps(ignore: Path, directories: List[str], probes: List[tuple]) -> List[str]:
+    patterns = [ln.strip() for ln in (_read(ignore) or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    return [label for label, sample in probes if any(not _ignored_by(patterns, directory + sample) for directory in directories)]
+
+
 def check_docker(root: Path) -> List[Finding]:
+    """BuildKit rules: ``<Dockerfile>.dockerignore`` next to the Dockerfile wins and is judged alone; otherwise the ``.dockerignore`` at the root of the
+    build context (the Dockerfile's folder or the repository root) applies. A file that does not exclude the secrets that would be copied is a gap."""
     out: List[Finding] = []
     for folder in _folders(root):
-        if not (folder / "Dockerfile").is_file():
+        dockerfile = folder / "Dockerfile"
+        if not dockerfile.is_file():
             continue
-        rel = os.path.relpath(folder / "Dockerfile", root).replace("\\", "/")
-        ignore = folder / ".dockerignore"
-        if not ignore.is_file():
-            out.append(Finding("HIGH", "no-dockerignore", rel, 0, "Dockerfile without .dockerignore: .env and data files can be copied into the image"))
+        rel = os.path.relpath(dockerfile, root).replace("\\", "/")
+        layouts = _build_layouts(root, folder, _copy_sources(_read(dockerfile) or ""))
+        probes = _required_probes(folder)
+        specific = folder / "Dockerfile.dockerignore"
+        candidates = [(specific, dirs) for _context, dirs in layouts] if specific.is_file() else [
+            (context / ".dockerignore", dirs) for context, dirs in layouts if (context / ".dockerignore").is_file()]
+        if not candidates:
+            out.append(Finding("HIGH", "no-dockerignore", rel, 0, "no Dockerfile.dockerignore or .dockerignore applies: .env and data files can be copied into the image"))
             continue
-        patterns = [ln.strip() for ln in (_read(ignore) or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
-        missing = [] if _ignored_by(patterns, ".env") else [".env"]
-        data_dir = folder / "data"
-        if data_dir.is_dir() and any(f.suffix == ".json" for f in data_dir.iterdir()) and not _ignored_by(patterns, "data/example.json"):
-            missing.append("data/*.json")
+        judged = [(_gaps(path, dirs, probes), path) for path, dirs in candidates]
+        missing, path = min(judged, key=lambda item: len(item[0]))
         if missing:
-            out.append(Finding("HIGH", "dockerignore-gap", os.path.relpath(ignore, root).replace("\\", "/"), 0, ".dockerignore does not exclude " + " and ".join(missing)))
+            out.append(Finding("HIGH", "dockerignore-gap", os.path.relpath(path, root).replace("\\", "/"), 0,
+                               "does not exclude %s from everything %s copies" % (" and ".join(missing), rel)))
     return out
 
 

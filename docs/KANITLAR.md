@@ -205,3 +205,9 @@ koordinatları güvenilmez: 480 px genişliğindeki görüntü için x=600'e kad
 
 D24 `critique` önceki koşularda geçti. Böylece 4/4 uzman canlı en az bir kez geçti. Dürüst notlar: retry yolu canlıda tetiklenmedi (yalnız hermetik testle
 kanıtlı); `eye` yüzde kutuları yaklaşıktır ve kontrast ölçümü değildir.
+
+## v1.0.0 saha sertleştirmesi (30 Kasım 2026; 0 USD)
+
+Uçtan uca: `map -> sym -> spec save -> run (fail) -> run (pass) -> verify --changed -> budget -> audit -> SessionStart -> doctor` gerçek CLI ve kancalarla,
+yalıtılmış `KERNO_HOME` ve kullanıcı klasöründe geçti (`tests/test_e2e_workflow_v100.py`). `audit` BuildKit kuralları ve `git push --tags/--all` onay kapısı
+aynı turda eklendi ve test edildi. `audit` bir özel depoda iki dalda salt-okunur koşuldu: düzeltme içermeyen dalda bulgu verdi, düzeltme dalında vermedi.

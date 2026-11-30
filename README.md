@@ -30,7 +30,7 @@ python bin/kerno_cli.py doctor
 
 | Piece | What you get |
 |---|---|
-| **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE` and before editing linter or gate configs; refuses a blind `Read` of files over 40 KB. Never rewrites a command. |
+| **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE`, before `git push --tags/--all/--mirror` or pushing a tag, and before editing linter or gate configs; refuses a blind `Read` of files over 40 KB. Never rewrites a command. |
 | **Fold / unfold** (`PostToolUse`, `kerno query`) | Long `Bash` output is replaced after it ran: secrets masked, exit code and critical lines kept; the header names the command that brings hidden lines back (SQLite FTS5). |
 | **`kerno run -- <cmd>`** | Folds inside the command and keeps the real exit code, including for failing commands. |
 | **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, notes, a calm context-pressure nudge. `/clear` gets nothing. |
@@ -132,6 +132,8 @@ capsules are keyed by worktree and branch.
 - Token figures are bytes divided by 4, an estimate. `doctor` only knows what Kerno recorded on this machine.
 - The slash commands are instructions to the model, not enforcement: `/kerno-plan` asks it not to edit, nothing locks the files.
 - `verify --changed` runs no types and no tests.
+- The shield sees only the agent's `Bash` tool calls: commands you type yourself (or other shell tools) are not gated.
+- The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.
 - LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
 - Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.
 

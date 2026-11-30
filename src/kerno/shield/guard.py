@@ -57,6 +57,7 @@ class Verdict(tuple):
 
 
 _RULES = None
+_PUSH = r"\bgit(?:\.exe)?\s+(?:(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*push\b"      # `push` as the subcommand, not a word in another command
 
 
 def _rules():
@@ -80,6 +81,10 @@ def _rules():
         )
         ask = (
             (re.compile(r"\bgit\s+reset\s+--hard\b"), "git reset --hard discards uncommitted work"),
+            (re.compile(_PUSH + r"[^\n;&|]*\s--(?:tags|all|mirror|follow-tags)(?![-\w])"),
+             "git push --tags/--all/--mirror publishes every local tag or branch, including old history"),
+            (re.compile(_PUSH + r"[^\n;&|]*(?:\s\+?v\d+(?:\.\d+)+(?=\s|:|$|[;&|])|refs/tags/|\stag\s+[^-\s])"),
+             "pushing a tag publishes the whole history behind it"),
             (re.compile(r"\bgit\s+clean\b[^\n;&|]*\s-[a-z]*f[a-z]*d|\bgit\s+clean\b[^\n;&|]*\s-[a-z]*d[a-z]*f"), "git clean -fd removes untracked files"),
         )
         _RULES = {
