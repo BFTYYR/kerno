@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.3
+
+- Tests only: the big-file fixtures of the read-guard tests were below the 120 KB limit with LF line endings (Linux, macOS), so four tests
+  failed there in 1.4.2. They now write 30,000 lines. No product code changed.
+
 ## v1.4.2
 
 - **A deliberate read is never cut:** `cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`, `nl`, `git show/diff/blame/grep` output below 30,000 characters

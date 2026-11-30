@@ -14,7 +14,7 @@ from kerno import config, doctor  # noqa: E402
 from kerno.shield import guard  # noqa: E402
 from test_phase4_verify_and_instincts import Env  # noqa: E402
 
-BIG = ("x = 1" + chr(10)) * 20000
+BIG = ("x = 1" + chr(10)) * 30000
 SECRET_CMD = "cat " + ".env"
 
 
@@ -30,7 +30,7 @@ class VersionConsistencyTest(unittest.TestCase):
         self.assertEqual(json.loads(read(".claude-plugin/plugin.json"))["version"], package)
         self.assertEqual(re.search(r"^## v(\S+)", read("CHANGELOG.md"), re.M).group(1), package)       # newest changelog heading
         self.assertIn("Version %s." % package, read("README.md"))
-        self.assertEqual(package, "1.4.2")
+        self.assertEqual(package, "1.4.3")
 
 
 class ConfigProtectionTest(unittest.TestCase):

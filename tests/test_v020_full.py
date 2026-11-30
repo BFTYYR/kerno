@@ -87,7 +87,7 @@ class NetRoiTest(Env):
         repo = make_repo(self.tmp, "alpha")
         big = os.path.join(repo, "huge.py")
         with open(big, "w", encoding="utf-8") as fh:
-            fh.write(("x = 1" + chr(10)) * 20000)
+            fh.write(("x = 1" + chr(10)) * 30000)
         size = os.path.getsize(big)
         for _ in range(2):                                                                     # twice: a redirect must not turn into a guard_block rule either
             result = self.hook("pre-tool", {"tool_name": "Read", "cwd": repo, "tool_input": {"file_path": big}})
@@ -121,7 +121,7 @@ class NetRoiTest(Env):
         repo = make_repo(self.tmp, "alpha")
         big = os.path.join(repo, "huge.py")
         with open(big, "w", encoding="utf-8") as fh:
-            fh.write(("x = 1" + chr(10)) * 20000)
+            fh.write(("x = 1" + chr(10)) * 30000)
         self.hook("pre-tool", {"tool_name": "Read", "cwd": repo, "tool_input": {"file_path": big}})
         self.assertEqual(self.hook("pre-tool", {"tool_name": "Bash", "cwd": repo, "tool_input": {"command": "rm -rf /"}}).returncode, 2)
         roi = doctor.roi()
@@ -275,7 +275,7 @@ class QueryFileAndEventsTest(Env):
     def test_the_read_refusal_names_query_file_and_sym(self):
         big = os.path.join(self.tmp, "huge.py")
         with open(big, "w", encoding="utf-8") as fh:
-            fh.write("x = 1\n" * 20000)
+            fh.write("x = 1\n" * 30000)
         result = self.hook("pre-tool", {"tool_name": "Read", "cwd": self.tmp, "tool_input": {"file_path": big}})
         self.assertEqual(result.returncode, 2)
         message = result.stderr.decode("utf-8")

@@ -5,7 +5,7 @@ commands, keep session memory and fold noisy logs. Python standard library only:
 
 It is **not** a proven token saver: in repeated live runs it cost 4% more and took 37% longer (see below).
 
-**Version 1.4.2.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.4.3.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 

@@ -1,5 +1,5 @@
 {
   "name": "kerno",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Evidence and safety hooks for coding agents. Plugin loading is experimental: needs python on PATH; prefer the installer."
 }
