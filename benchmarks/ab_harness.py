@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = str(ROOT / "bin" / "kerno_cli.py")
-NATIVE_LIMIT, NATIVE_PREVIEW = 30_000, 2_000          # Claude Code 2.1.x keeps only a ~2 KB preview of outputs above ~30K characters (docs/KANITLAR.md D8)
+NATIVE_LIMIT, NATIVE_PREVIEW = 30_000, 2_000          # Claude Code 2.1.x keeps only a ~2 KB preview of outputs above ~30K characters (observed live)
 
 
 def tokens(size: int) -> int:

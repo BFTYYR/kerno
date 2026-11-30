@@ -18,9 +18,9 @@ agent ──hook event──> python -I -S src/kerno/hooks/entry.py <event>     
   pre-tool       shield, config protection, evidence gate (kerno/gate.py)  post-tool    output folding, edit recording, context nudge
   pre-compact / session-end  snapshot, event index, database maintenance
                                     │
-                    ~/.kerno/kerno.sqlite  (WAL, versioned migrations 1-11)
+                    ~/.kerno/kerno.sqlite  (WAL, versioned migrations 1-14)
                                     │
-CLI and slash commands: run, query, map, sym, impact, spec, session, instinct, verify, audit, budget, doctor, worktree-info, demo, llm
+CLI and slash commands: run, query, map, sym, impact, spec, session, instinct, verify, audit, budget, doctor, report, worktree-info, demo, llm
 git pre-commit (optional): kerno verify --changed --affected-tests --wiring
 optional specialists (kerno/llm): scout, critique, eye, distill            the only network code
 ```
@@ -35,6 +35,22 @@ verification state; worktree + branch keys short-lived capsules.
 2. **Git pre-commit** (`kerno install-git-hook`). Covers what the agent hooks cannot see. Runs lint, the security scan, the wiring and hollow-code phases
    and the test files that reach the change. `git commit --no-verify` skips it, like any git hook.
 3. **`kerno verify`.** The same checks on demand and in CI.
+
+### Stop gate (1.5)
+
+`Stop` speaks only when this session edited code (`session_edits`) and the commit gate finds no fresh proof, once per repository, branch and file set
+(`stop_seen`). It exits at once while `stop_hook_active` is true. `standard` returns `additionalContext`, `strict` returns `decision: block` that one time.
+
+### Blob ids (1.5)
+
+A passing run stores, per code file, the git blob ids of what it saw: the index id for files whose stat matches the index, otherwise the raw and the
+LF-normalised id of the file. The commit gate flags a code file whose index id is not among them and differs from `HEAD`. `HEAD` trees are read
+directly from loose objects and packs (`gitobj.py`); anything unreadable means "cannot tell" and stays quiet.
+
+### Continuity (1.5)
+
+`SubagentStart` hands a subagent the active spec (<= 600 characters). After a compaction `SessionStart(compact)` returns the spec and the proof state
+(<= 1,200). `PostCompact` has no way to add context and only counts.
 
 ### Impact-linked evidence
 
@@ -103,8 +119,8 @@ the saving. Repeated live runs (four small synthetic tasks, three runs each) sho
 ## Known limitations
 
 - Heuristics catch accidents, not adversaries. A person can always bypass a local gate.
-- The commit gate does not see new files that were neither added to git nor written with the agent's edit tools, nor a file edited before the last commit
-  and staged after it by a command typed outside the agent (it compares the tree with the index and the last commit time, not with `HEAD`).
+- The commit gate does not see new files that were neither added to git nor written with the agent's edit tools. Staged content is compared with the last
+  passing run only after a run recorded it (1.5 or later).
 - The hollow-code rules can be satisfied by a weak assertion; they find absence, not quality.
 - The git pre-commit runs the working tree, not a staged snapshot; with a wide change it runs many tests and takes as long as they do.
 - On a 1,900-file repository warm `impact` and the commit gate remain above their targets (see `EVIDENCE.md`).
@@ -115,4 +131,5 @@ the saving. Repeated live runs (four small synthetic tasks, three runs each) sho
 1.0 core and open-source packaging · 1.0.1 branch-isolated specs, safe search, Go/Rust symbols, hook repair · 1.1 installable entry point, evidence gate,
 `impact`, dry runs, demo · 1.2 default-deny external models, persisted graph, impact-linked evidence, router, self-test, A/B harness · 1.3 wiring and
 hollow-code phases, git pre-commit, one entry path, safer migration · 1.4
-three-layer impact, `UNMAPPED_CHANGE`, parallel affected tests, live A/B.
+three-layer impact, `UNMAPPED_CHANGE`, parallel affected tests, live A/B · 1.5 Stop gate, blob-id commit gate, subagent and compaction
+continuity, field report.

@@ -67,6 +67,39 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" subagent-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" post-compact",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

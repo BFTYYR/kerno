@@ -1,4 +1,4 @@
-"""SessionStart / PreCompact / SessionEnd handlers (contract verified live, docs/KANITLAR.md D10-D12):
+"""SessionStart / PreCompact / SessionEnd handlers (contract verified live, docs/ARCHITECTURE.md):
 
 * SessionStart stdin: ``source`` = startup|resume|clear|compact|fork (+ ``context_tokens`` etc. on resume). PLAIN stdout reaches the model.
 * PreCompact stdin: ``trigger`` (manual|auto), ``custom_instructions``. PLAIN stdout becomes compaction-summary instructions.
@@ -71,6 +71,8 @@ def build_start_text(owner, source: str, cli: str) -> str:
         from kerno.memory import specs
         rules = engine.render_session(engine.approved_rules(owner.repo_id))
         spec = specs.render_active(owner.repo_id, cli, branch=owner.branch)
+    if source == "compact":
+        spec = continuity(owner, cli, spec)
     room = capsule.START_CAP - sum(len(part) + 2 for part in (rules, spec) if part)
     text = ""
     if source == "compact":
@@ -82,6 +84,80 @@ def build_start_text(owner, source: str, cli: str) -> str:
         if data:
             text = capsule.render_start(data, cli, resume=(source == "resume"), limit=room)
     return "\n\n".join(part for part in (spec, text, rules) if part)[:capsule.START_CAP]
+
+
+CONTINUITY_CAP = 1200          # active spec + state of the proof, handed back after a compaction
+SUBAGENT_CAP = 600
+
+
+def proof_line(owner, cli: str) -> str:
+    """One line on the last verification of this branch; "" when there is nothing to say."""
+    try:
+        from kerno import evidence, gate
+        if not owner.in_git:
+            return ""
+        state = evidence.state(owner.root)
+        unproven = gate.verdict(owner.root)
+        green = state["last_green_verify_at"]
+        if not green and not unproven:
+            return ""
+        last = "last passing check `%s` %s ago" % (state["last_green_command"][:80], capsule._age(time.time() - green)) if green else "no passing check on record"
+        now = "since then: %s (%s verify)" % (unproven[1][:300], cli) if unproven else "nothing unverified since"
+        return "[kerno state] Verification: %s; %s." % (last, now)
+    except Exception:
+        return ""
+
+
+def continuity(owner, cli: str, spec: str) -> str:
+    """Spec capsule plus proof line, never above CONTINUITY_CAP. Delivered by SessionStart(source=compact): PostCompact output reaches nobody."""
+    proof = proof_line(owner, cli)[:CONTINUITY_CAP // 2]
+    room = CONTINUITY_CAP - (len(proof) + 1 if proof else 0)
+    if len(spec) > room:
+        spec = spec[:room - 3] + "..."
+    return "\n".join(part for part in (spec, proof) if part)
+
+
+def subagent_start(payload: dict) -> int:
+    """A subagent starts blind: give it the active spec, the proof rule and what was just edited. Silent without an active spec."""
+    from kerno import config
+    if config.profile() == "minimal":
+        return 0
+    started = time.perf_counter()
+    owner = project.resolve(_cwd(payload))
+    text = build_subagent_text(owner)
+    if not text:
+        return 0
+    import json
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}))
+    _telemetry("subagent_start", "inject", started, len(text))
+    return 0
+
+
+def build_subagent_text(owner) -> str:
+    from kerno import evidence, hookconfig
+    from kerno.memory import specs
+    spec = specs.active(owner.repo_id, branch=owner.branch)
+    if spec is None:
+        return ""
+    cli = hookconfig.cli_prefix()
+    rule = "Rule: do not call work done until the tests covering your change have passed (`%s verify`)." % cli
+    if len(rule) > 220:
+        rule = "Rule: do not call work done until the tests covering your change have passed."
+    files = evidence.state(owner.root)["last_edited_files"][:4] if owner.in_git else []
+    recent = ("Recently edited: " + ", ".join(files))[:150] if files else ""
+    head = "[kerno] Active spec %s: " % spec["slug"][:40]
+    room = SUBAGENT_CAP - len(head) - len(rule) - len(recent) - 2
+    body = " ".join(spec["summary"].split())
+    if len(body) > room:
+        body = body[:max(0, room - 3)] + "..."
+    return "\n".join(part for part in (head + body, rule, recent) if part)[:SUBAGENT_CAP]
+
+
+def post_compact(payload: dict) -> int:
+    """Claude Code gives PostCompact no way to add context (hooks reference): it only counts here. SessionStart(compact) does the hand-back."""
+    started = time.perf_counter()
+    _telemetry("post_compact", "seen", started)
+    return 0
 
 
 def pre_compact(payload: dict) -> int:

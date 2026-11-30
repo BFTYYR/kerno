@@ -19,6 +19,7 @@
   kerno verify [--scope PATH] [--json] [--changed] [--base REF]       5-phase deterministic gate, exit 1 on any FAIL
   kerno audit [--target DIR] [--json]                                 read-only security score of the project and agent settings
   kerno budget [--target DIR] [--window N] [--json]                   what a new chat pays before the first message
+  kerno report --field [--days 14] [--target DIR] [--json]            real use on this machine: hook latency, gate catches, bypasses, folding
   kerno rules list|show <name>                                        four on-demand rule cards
   kerno scout "<task>" | critique | eye <png> | distill               optional LLM specialists (opt-in, capped, single shot)
   kerno doctor [--json] [--target DIR] [--fix [--dry-run]]            health, Net-ROI, dead-weight and conflicts; writes only with --fix
@@ -131,15 +132,28 @@ def _sym(args) -> int:
     return 0
 
 
+def _count(command: str) -> bool:
+    """Command usage for ``kerno report --field``; unknown words and hook calls are not counted."""
+    try:
+        from kerno import field, fieldlog
+        return command in field.COMMANDS and fieldlog.append("cli", command)
+    except Exception:
+        return False
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     cmd = argv[0] if argv else "--version"
+    _count(cmd)
     if cmd in ("--help", "-h", "help"):
         print(USAGE)
         return 0
     if cmd in ("--version", "-V", "version"):
         print("kerno " + __version__)
         return 0
+    if cmd == "report":
+        from kerno import field
+        return field.main(argv[1:])
     if cmd == "run":
         return _run(argv[1:])
     if cmd in ("query", "search"):

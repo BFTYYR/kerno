@@ -1,10 +1,10 @@
 """PostToolUse handler: shrink big Bash output AFTER the tool ran (verified live: Claude Code applies ``updatedToolOutput`` with no extra turn,
-see docs/KANITLAR.md D2) and mask secrets in what the model will see.
+see the hooks reference) and mask secrets in what the model will see.
 
 Why after, not before: rewriting the command (PreToolUse ``updatedInput``) is invisible to the model, which then thrashes (D4: 7 turns), and Auto
 Mode may deny hook-edited calls. Output replacement is transparent: a one-line ``[kerno:...]`` header says what happened and names the unfold command.
 
-Two regimes (docs/KANITLAR.md D8):
+Two regimes (observed live):
 * raw output < ~30K chars: the model sees our text in full.
 * raw output >= ~30K chars: Claude Code saves the full output to a file (``tool_response.persistedOutputPath``) and shows the model only the first ~2 KB
   of whatever text the hook returned. So the header goes FIRST (it would be cut off at the end), the text becomes a compact digest (critical lines + tail),
@@ -195,12 +195,24 @@ def _fold(payload: dict):
     tool_input = payload.get("tool_input")
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     persisted = response.get("persistedOutputPath") if isinstance(response.get("persistedOutputPath"), str) else None
-    text = shrink(stdout, str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else "", _min_chars(), cwd, persisted)
+    command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
+    text = shrink(stdout, command, _min_chars(), cwd, persisted)
     if text is None:
+        if persisted is None and _min_chars() <= len(stdout) < _read_limit() and is_code_read(command):
+            _count_whole_read(len(stdout))
         return None
     from kerno.shield import redactor        # already loaded by shrink() whenever it compressed
     _telemetry(len(stdout.encode("utf-8", "replace")), len(text.encode("utf-8", "replace")), (time.perf_counter() - started) * 1000, text.count(redactor.MASK) - stdout.count(redactor.MASK))
     return response, text
+
+
+def _count_whole_read(size: int) -> bool:
+    """A big deliberate code read that reached the model whole: the field report weighs this against what folding saved."""
+    try:
+        from kerno import db
+        return db.record_telemetry("post_tool", "code_read_whole", bytes_in=size)
+    except Exception:
+        return False
 
 
 def handle(payload: dict) -> int:
@@ -266,7 +278,8 @@ def _record_edit(payload: dict) -> bool:
         from kerno import evidence
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-        return evidence.record_edit(str(tool_input.get("file_path") or tool_input.get("notebook_path") or ""), cwd)
+        return evidence.record_edit(str(tool_input.get("file_path") or tool_input.get("notebook_path") or ""), cwd,
+                                    session_id=str(payload.get("session_id") or ""))
     except Exception:
         return False        # evidence is best effort: it must never affect an edit
 

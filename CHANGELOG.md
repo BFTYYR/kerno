@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.5.0
+
+- **Stop gate:** ending a turn with unproven code edits gets one reminder (`strict`: one block); never while `stop_hook_active`, never for documents
+  or questions.
+- **Commit gate sees staged content:** each passing run records git blob ids (raw and LF-normalised); staged code it never saw is flagged even when
+  timestamps hide it. No process is started; `HEAD` is read from the object store.
+- **Subagents** get the active spec (<= 600 characters) through `SubagentStart`. After a compaction `SessionStart` also returns the proof state.
+  `PostCompact` is registered only to count: Claude Code lets it add nothing.
+- One focus note per session just past 200,000 tokens on a 1M window.
+- `kerno report --field`: local hook latency, gate catches and bypasses, folding savings, command use.
+- Database migration 14 (additive). Hooks go from six events to nine: run `kerno install --scope user` again.
+- Public tree: the Turkish internal notes were removed; the README has the clone command.
+
 ## v1.4.3
 
 - Tests only: the big-file fixtures of the read-guard tests were below the 120 KB limit with LF line endings (Linux, macOS), so four tests

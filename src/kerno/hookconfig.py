@@ -48,6 +48,9 @@ def render(interpreter: Optional[str] = None, entry: Optional[Path] = None, prof
         "PostToolUse": [{"matcher": POST_MATCHER, "hooks": [handler("post-tool", 10)]}],
         "PreCompact": [{"hooks": [handler("pre-compact", 10)]}],
         "SessionEnd": [{"hooks": [handler("session-end", 1.5)]}],     # the SessionEnd budget is 1.5 s for every hook together; Kerno self-limits to 1.0 s
+        "Stop": [{"hooks": [handler("stop", 10)]}],
+        "SubagentStart": [{"hooks": [handler("subagent-start", 5)]}],
+        "PostCompact": [{"hooks": [handler("post-compact", 5)]}],
     }
     if profile == "minimal":
         full = {"PreToolUse": full["PreToolUse"]}      # minimal = the shield only

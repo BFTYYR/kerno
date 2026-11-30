@@ -128,7 +128,7 @@ Same repository (Kerno), 24 affected test files: 4 workers 115 s, 1 worker 335 s
 
 ## Behaviour verified with a live agent
 
-`claude -p`, Claude Haiku, Auto Mode, throw-away repositories (details in `KANITLAR.md`, Turkish):
+`claude -p`, Claude Haiku, Auto Mode, throw-away repositories (measured before 1.5):
 
 - Shield blocks and output folding work without an extra turn.
 - Evidence gate: `standard` - the commit happened and the model quoted Kerno's `STALE_EVIDENCE` line verbatim; `strict` - the commit was blocked.

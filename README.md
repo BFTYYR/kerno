@@ -5,14 +5,14 @@ commands, keep session memory and fold noisy logs. Python standard library only:
 
 It is **not** a proven token saver: in repeated live runs it cost 4% more and took 37% longer (see below).
 
-**Version 1.4.3.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.5.0.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
 Needs Python 3.10+ and git. No pip packages, no Node.
 
 ```
-# clone this repository (green Code button above), then:
+git clone https://github.com/BFTYYR/kerno.git
 cd kerno
 python bin/kerno_cli.py install --scope user --dry-run     # shows what would change, writes nothing
 python bin/kerno_cli.py install --scope user               # backs up ~/.claude/settings.json, adds hooks and 20 slash commands
@@ -83,13 +83,16 @@ Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 | **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE`, before `git push --tags/--all/--mirror` or pushing a tag, and before editing linter or gate configs; refuses a blind `Read` of files over 120 KB (`KERNO_READ_GUARD_BYTES`). Never rewrites a command. |
 | **Fold / unfold** (`PostToolUse`, `kerno query`) | Long `Bash` output is replaced after it ran: secrets masked, exit code and critical lines kept; the header names the command that brings hidden lines back (SQLite FTS5). |
 | **`kerno run -- <cmd>`** | Folds inside the command and keeps the real exit code, including for failing commands. |
-| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, `kerno session save/load` snapshots, a context nudge at 70% / 75% of the model's real window (200K or 1M). `/clear` gets nothing. |
+| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, `kerno session save/load` snapshots, a context nudge at 70% / 75% of the model's real window (200K or 1M), one focus note just past 200K on a 1M window. `/clear` gets nothing. |
 | **Symbols** (`kerno map`, `kerno sym`) | A repository map (<= 3,500 characters) and "where is this defined" for Python, JS/TS, Go and Rust. Skips junctions, build folders and minified bundles. Never executes code. |
 | **Instincts** | A rule becomes a candidate only on evidence (fail, then pass). Nothing reaches the model until you approve it. |
 | **Spec capsules** (`kerno spec`) | The agreed goal of THIS branch survives compaction and new chats as one block (<= 450 characters); parallel worktrees do not see each other's. |
 | **`kerno worktree-info`** | Which work tree, which branch, how dirty, and whether it is safe to remove. |
 | **`kerno impact`** | Static blast radius and affected tests for a file or symbol (Python, JS/TS, Go, Rust). |
-| **Evidence gate** | No silent commit of code that changed after the last passing run (warn; block in `strict`). |
+| **Evidence gate** | No silent commit of code that changed after the last passing run (warn; block in `strict`), including staged content the run never saw (git blob ids, no process started). |
+| **Stop gate** (`Stop`) | When the agent ends a turn after editing code that has no fresh proof: one reminder per state (`strict`: one block). Documents and questions never trigger it. |
+| **Subagents** (`SubagentStart`) | With an active spec, a subagent starts with its summary, the proof rule and the last edited files (<= 600 characters). |
+| **`kerno report --field`** | Real use on this machine, from local files: hook latency, what the gates caught and how often they were bypassed, what folding saved, commands never used. |
 | **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff, wiring, hollow code. A missing tool is an explicit SKIP, never a silent PASS. |
 | **`kerno audit` / `kerno budget`** | Read-only security score of the agent configuration (never prints secret values); what every new chat costs before the first message. |
 | **`kerno doctor [--fix]`** | Hook errors, estimated Net-ROI, dead weight, conflicting hooks, LLM spend; `--fix` does four narrow repairs. |
@@ -135,7 +138,7 @@ Kerno is for people who want something small enough to read in an evening, with 
 | build log (900 modules, 1 error) | 56177 | 4543 | 91.9% | 0 |
 | deploy log with 4 secrets | 20834 | 3580 | 82.8% | 0 |
 
-Behaviour with a live agent (blocking, folding, memory, symbols) was checked with `claude -p` and is recorded in [`docs/KANITLAR.md`](docs/KANITLAR.md)
+Behaviour with a live agent (blocking, folding, memory, symbols) was checked with `claude -p` and is recorded in [`docs/EVIDENCE.md`](docs/EVIDENCE.md)
 (written in Turkish).
 
 ## Optional LLM specialists
@@ -180,6 +183,10 @@ capsules are keyed by worktree and branch.
 - Live behaviour was verified on Claude Code 2.1.318, headless, Windows 10, mostly with Haiku. Hook contracts can change between versions.
 - Linux and macOS are exercised only by CI (see the Actions tab); no live agent session has been run there. The v1.4.0 run failed on macOS because
   of a test that assumed four CPUs.
+- The 1.5.0 `Stop`, `SubagentStart` and `PostCompact` hooks follow the published schemas and hermetic tests; they have not been watched with a live agent.
+- `PostCompact` cannot add context in Claude Code, so Kerno hands the spec and proof state back through `SessionStart` after a compaction.
+- The Stop gate counts edits made with the agent's edit tools; code changed only by shell commands does not start it (the commit gate still sees it).
+- The blob check trusts git's default content conversion (CRLF); other clean filters (for example LFS) on code files would read as unverified.
 - A command that exits non-zero fires `PostToolUseFailure`, which cannot replace output: use `kerno run` for failing test runs.
 - Every hook starts a Python process (about 40 ms on the test machine before Kerno does anything).
 - Shield, redactor and audit are pattern based: they catch accidents, not adversaries. A clean audit score is not a security guarantee.

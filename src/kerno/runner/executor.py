@@ -1,7 +1,7 @@
 """``kerno run -- <command>``: run, keep the exit code, redact, fold, store the raw output for later unfolding.
 
 Why this exists next to the PostToolUse hook: a command that exits non-zero fires ``PostToolUseFailure`` in Claude Code, which cannot replace the
-output (docs/KANITLAR.md D7); the harness only truncates it to ~10 KB in the middle. ``kerno run`` folds INSIDE the command, so a failing
+output (observed live); the harness only truncates it to ~10 KB in the middle. ``kerno run`` folds INSIDE the command, so a failing
 ``pytest`` run reaches the model as a short summary (plus the failure details) with its exit code intact, and the full log stays queryable.
 
 Every run is recorded (also short ones): the exit code is the evidence behind ``kerno.instincts`` (fail -> fix -> pass of the same command).

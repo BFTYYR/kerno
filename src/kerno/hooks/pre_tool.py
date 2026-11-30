@@ -59,9 +59,11 @@ def commit_gate(payload: dict, command: str):
         return None                       # without a working directory there is no repository to judge (Claude Code always sends one)
     import os
     import re
-    if os.environ.get("KERNO_ALLOW_UNVERIFIED") == "1":
-        return None
     visible = re.sub(r"""(?s)"(?:\\.|[^"\\])*"|'[^']*'""", '""', command)
+    bypass = os.environ.get("KERNO_ALLOW_UNVERIFIED") == "1"
+    inline = re.sub(r"""(?<![\w])(?:export\s+)?KERNO_ALLOW_UNVERIFIED=(?:1|"")\s*(?:;|&&)?\s*|\$env:KERNO_ALLOW_UNVERIFIED\s*=\s*(?:1|"")\s*;\s*""", "", visible)
+    if inline != visible:
+        bypass, visible = True, inline
     found = re.search(r"(?:^|[;&|(\n]\s*)(?:git(?:\.exe)?\s+(?:(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*commit(?![-\w])|gh\s+pr\s+create\b)", visible)
     if not found:
         return None
@@ -77,11 +79,20 @@ def commit_gate(payload: dict, command: str):
     found_reason = gate.verdict(cwd)
     if not found_reason:
         return None
+    if bypass:
+        _telemetry("pre_tool", "evidence_bypass")        # counted so the field report can show how often the gate is stepped around
+        return None
     kind, reason = found_reason
+    return kind, reason, fix_command(kind)
+
+
+def fix_command(kind: str) -> str:
+    """The command that produces the missing proof, spelled so that it works without PATH."""
+    import os
     cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "..", "bin", "kerno_cli.py")
     program = '"%s" "%s"' % (sys.executable.replace("\\", "/"), os.path.normpath(cli).replace("\\", "/")) if os.path.exists(cli) else "kerno"
     run = "verify" if kind in ("UNVERIFIED_IMPACT", "UNMAPPED_CHANGE") else "verify --changed"
-    return kind, reason, "%s %s" % (program, run)
+    return "%s %s" % (program, run)
 
 
 def _remember_block(payload: dict, reason: str) -> bool:

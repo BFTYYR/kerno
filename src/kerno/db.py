@@ -241,6 +241,15 @@ MIGRATIONS = (
         # a string reference is weaker than an import: it counts for one hop only, so the kind must be known
         "ALTER TABLE import_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'import'",
     )),
+    (14, (
+        # v1.5.0: blob ids of the code the last passing run saw; which code each agent session edited and what the Stop gate already said.
+        "ALTER TABLE verification_state ADD COLUMN verified_blobs_json TEXT",
+        """CREATE TABLE IF NOT EXISTS session_edits (
+            session_id TEXT NOT NULL, repo_id TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', root TEXT NOT NULL, rel_path TEXT NOT NULL,
+            edited_at REAL NOT NULL, PRIMARY KEY (session_id, repo_id, branch, rel_path)
+        )""",
+        "CREATE TABLE IF NOT EXISTS stop_seen (session_id TEXT NOT NULL, digest TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (session_id, digest))",
+    )),
 )
 LATEST = MIGRATIONS[-1][0]
 
@@ -299,6 +308,8 @@ def checkpoint_and_prune(conn: sqlite3.Connection, now: Optional[float] = None) 
     Specs, instincts, session notes and the cost ledger are never touched."""
     cutoff = (time.time() if now is None else now) - KEEP_DAYS * 86400
     removed = {}
+    for table, column in (("session_edits", "edited_at"), ("stop_seen", "created_at")):
+        conn.execute("DELETE FROM %s WHERE %s < ?" % (table, column), (cutoff,))
     for table in ("telemetry_events", "session_events"):        # fixed names, not user input
         removed[table] = conn.execute("DELETE FROM %s WHERE created_at < ? OR id <= COALESCE((SELECT id FROM %s ORDER BY id DESC LIMIT 1 OFFSET ?), 0)" % (table, table),
                                       (cutoff, KEEP_ROWS)).rowcount

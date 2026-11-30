@@ -26,8 +26,8 @@ MARKER = MARKERS[0]
 PROFILES = ("minimal", "standard", "strict")
 EVENTS_BY_PROFILE = {
     "minimal": ("PreToolUse",),
-    "standard": ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd"),
-    "strict": ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd"),
+    "standard": ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd", "Stop", "SubagentStart", "PostCompact"),
+    "strict": ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "SessionEnd", "Stop", "SubagentStart", "PostCompact"),
 }
 CONFLICT_PATTERN = re.compile(r"ctx[-_]slim|trim_output|session_memory\.py|(?<![A-Za-z0-9])rtk(?![A-Za-z0-9])", re.IGNORECASE)
 

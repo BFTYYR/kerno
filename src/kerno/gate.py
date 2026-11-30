@@ -2,6 +2,9 @@
 symbol engine: one read-only SQLite query for the stored verification row, plus the git index (parsed here) to notice code that changed without the
 ``Edit`` tool (a shell command, a script, an editor).
 
+Staged content is also compared by blob id: the last passing run records the ids of the code it saw (raw and LF-normalised, so ``core.autocrlf``
+does not matter), and a staged file whose id is not among them was never verified, whatever its timestamps say.
+
 A code file counts as changed since it was last known to git when its size or modification second differs from the index, or when it is newer than the
 last movement of HEAD (staged but never committed). Brand-new files that were never added and never written through the agent's tools are not seen.
 """
@@ -53,8 +56,9 @@ def _head_moved_at(gitdir: str) -> float:
         return 0.0
 
 
-def index_entries(gitdir: str):
-    """(path, mtime seconds, size) for every entry of a SHA-1 git index, versions 2-4. Raises ValueError on anything else."""
+def index_entries(gitdir: str, with_sha: bool = False):
+    """(path, mtime seconds, size) for every entry of a SHA-1 git index, versions 2-4. Raises ValueError on anything else. ``with_sha`` appends the
+    40-hex blob id and yields only merge stage 0."""
     with open(os.path.join(gitdir, "index"), "rb") as fh:
         data = fh.read()
     if data[:4] != b"DIRC":
@@ -85,7 +89,10 @@ def index_entries(gitdir: str):
             name = data[offset:end]
             offset = start + ((end - start + 8) // 8) * 8
         previous = name
-        yield name.decode("utf-8", errors="replace"), mtime, size
+        if not with_sha:
+            yield name.decode("utf-8", errors="replace"), mtime, size
+        elif not flags & 0x3000:
+            yield name.decode("utf-8", errors="replace"), mtime, size, data[start + 40:start + 60].hex()
 
 
 CONFIG_EXT = (".json", ".yml", ".yaml", ".toml", ".ini", ".cfg")
@@ -178,6 +185,66 @@ def unmapped(owner, root: str, files: list) -> list:
     return lonely
 
 
+def verified_blobs(owner) -> dict:
+    """{"at": start of the last passing run, "files": {path: [blob ids]}}; {} when none was recorded (older database, or never verified)."""
+    path = os.path.join(config.home_str(), "kerno.sqlite")
+    if not os.path.isfile(path):
+        return {}
+    import sqlite3
+    try:
+        conn = sqlite3.connect(path, timeout=0.2)
+        try:
+            found = conn.execute("SELECT verified_blobs_json FROM verification_state WHERE repo_id=? AND branch=?", (owner.repo_id, owner.branch)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    if not found or not found[0]:
+        return {}
+    import json
+    try:
+        value = json.loads(found[0])
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) and isinstance(value.get("files"), dict) else {}
+
+
+def content_ids(path: str) -> list:
+    """Blob ids of the file as it is on disk and with CRLF turned into LF (what ``core.autocrlf`` / ``eol=lf`` would store)."""
+    from kerno import gitobj
+    with open(path, "rb") as fh:
+        data = fh.read()
+    ids = [gitobj.blob_id(data)]
+    if b"\r\n" in data:
+        ids.append(gitobj.blob_id(data.replace(b"\r\n", b"\n")))
+    return ids
+
+
+def unverified_staged(root: str, gitdir: str, snapshot: dict) -> list:
+    """Staged code files whose staged content was not part of the last passing run. [] when that cannot be told (fail-open)."""
+    known = snapshot.get("files")
+    if not isinstance(known, dict):
+        return []
+    from kerno import gitobj
+    try:
+        unknown = [(name, sha) for name, _mtime, _size, sha in index_entries(gitdir, with_sha=True) if is_code_file(name) and sha not in known.get(name, ())]
+        if not unknown:
+            return []
+        found = []
+        for name, sha in gitobj.staged(gitdir, unknown[:2000]):
+            if name not in known:                         # not tracked at the time of the run: it counts if it has not been touched since
+                full = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(full) <= float(snapshot.get("at") or 0) + 0.05 and sha in content_ids(full):
+                        continue
+                except OSError:
+                    pass
+            found.append(name)
+        return found
+    except (gitobj.Unreadable, OSError, ValueError, IndexError, struct.error):
+        return []
+
+
 def verdict(cwd: str):
     """None when there is nothing to prove or the proof is fresh, else (kind, sentence). ``UNVERIFIED_IMPACT``: tests that reach the edited files
     have not passed. ``STALE_EVIDENCE``: code changed after the last passing run."""
@@ -191,6 +258,12 @@ def verdict(cwd: str):
     if missing:
         shown = ", ".join(missing[:4]) + (" (+%d more)" % (len(missing) - 4) if len(missing) > 4 else "")
         return "UNVERIFIED_IMPACT", "tests that reach the edited files have not passed: " + shown
+    snapshot = verified_blobs(owner)
+    if snapshot:
+        never = unverified_staged(root, gitdir, snapshot)
+        if never:
+            more = " (+%d more)" % (len(never) - 1) if len(never) > 1 else ""
+            return "STALE_EVIDENCE", "%s%s is staged with content that no passing verification has seen" % (never[0], more)
     changes: list = []
     changed, name = newest_change(root, gitdir, changes)
     recorded = state.get("last_code_edit_at") or 0.0

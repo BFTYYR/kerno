@@ -82,8 +82,8 @@ def tests_reaching(owner, name: str) -> list:
         return []           # the time-based gate still applies
 
 
-def record_edit(file_path: str, cwd: Optional[str] = None, now: Optional[float] = None) -> bool:
-    """Called after an Edit/Write of a code file. The file's own repository counts, not the session's directory."""
+def record_edit(file_path: str, cwd: Optional[str] = None, now: Optional[float] = None, session_id: str = "") -> bool:
+    """Called after an Edit/Write of a code file. The file's own repository counts, not the session's directory. ``session_id`` feeds the Stop gate."""
     if not file_path or not is_code_file(file_path):
         return False
     absolute = file_path if os.path.isabs(file_path) else os.path.join(cwd or os.getcwd(), file_path)
@@ -95,10 +95,22 @@ def record_edit(file_path: str, cwd: Optional[str] = None, now: Optional[float] 
     name = os.path.relpath(os.path.realpath(absolute), os.path.realpath(owner.root)).replace("\\", "/")
     recent = ([name] + [f for f in current["last_edited_files"] if f != name])[:20]
     edited = ([name] + [f for f in current["edited_files"] if f != name])[:60]
+    if session_id:
+        _remember_session_edit(session_id, owner, name, time.time() if now is None else now)
     needed = tests_reaching(owner, name)
     required = sorted(set(current["required_tests"]) | set(needed))[:200]
     return _upsert(owner, {"last_code_edit_at": time.time() if now is None else now, "last_edited_files_json": _json(recent), "edited_files_json": _json(edited),
                            "required_tests_json": _json(required), "passed_tests_json": _json([t for t in current["passed_tests"] if t not in needed])})
+
+
+def _remember_session_edit(session_id: str, owner, name: str, when: float) -> bool:
+    conn = db.connect()
+    try:
+        conn.execute("INSERT OR REPLACE INTO session_edits(session_id, repo_id, branch, root, rel_path, edited_at) VALUES (?,?,?,?,?,?)",
+                     (session_id, owner.repo_id, owner.branch, owner.root, name, when))
+    finally:
+        conn.close()
+    return True
 
 
 _SELECTORS = ("-k", "-m", "--deselect", "--lf", "--last-failed", "--ff", "-x", "--maxfail", "--sw", "--stepwise", "--co", "--collect-only", "-t", "--grep", "-run")
@@ -162,12 +174,47 @@ def record_tests(cwd: Optional[str], command: str) -> bool:
                            "edited_files_json": _json(current["edited_files"] if left else [])})
 
 
+def snapshot_blobs(owner, started_at: float) -> Optional[dict]:
+    """{path: [blob ids]} of the code the run that started at ``started_at`` saw. A file written after that is left out. None when there is no index
+    to read. Only files whose stat differs from the index are opened, so the cost follows the size of the change, not of the repository."""
+    found = project._find_git(os.path.realpath(owner.root))
+    if not found:
+        return None
+    root, gitdir = found
+    files: dict = {}
+    try:
+        index_time = int(os.path.getmtime(os.path.join(gitdir, "index")))
+        for name, mtime, size, sha in gate.index_entries(gitdir, with_sha=True):
+            if not is_code_file(name):
+                continue
+            full = os.path.join(root, name)
+            try:
+                info = os.stat(full)
+                if info.st_mtime > started_at + 0.05:
+                    continue
+                clean = (info.st_size & 0xFFFFFFFF) == size and int(info.st_mtime) == mtime and mtime < index_time
+                files[name] = [sha] if clean else gate.content_ids(full)
+            except OSError:
+                continue
+        for name in state(owner.root)["edited_files"]:                      # written by the agent but never added
+            full = os.path.join(root, name)
+            if name not in files and os.path.isfile(full) and os.path.getmtime(full) <= started_at + 0.05:
+                files[name] = gate.content_ids(full)
+    except (OSError, ValueError, IndexError):
+        return None
+    return files
+
+
 def record_green(cwd: Optional[str], command: str, started_at: float) -> bool:
     owner = _owner(cwd)
     if owner is None:
         return False
     from kerno.shield import redactor
     values = {"last_green_verify_at": started_at, "last_green_command": redactor.redact(command)[:200]}
+    blobs = snapshot_blobs(owner, started_at)
+    if blobs is not None:
+        import json
+        values["verified_blobs_json"] = json.dumps({"at": started_at, "files": blobs}, separators=(",", ":"))
     if is_full_suite(command):
         values["last_full_green_at"] = started_at
     return _upsert(owner, values)

@@ -26,6 +26,16 @@ class StrictSchemaTest(unittest.TestCase):
         self.assertNotIn("\\", command)                      # Git Bash treats backslash as an escape character
         self.assertIn(" -I -S ", command)
 
+    def test_the_v150_events_are_plain_command_handlers_in_both_forms(self):
+        for config in (hookconfig.render(profile="strict"), load("hooks", "hooks.json")):
+            for event, argument in (("Stop", "stop"), ("SubagentStart", "subagent-start"), ("PostCompact", "post-compact")):
+                (group,) = config["hooks"][event]
+                self.assertEqual(set(group), {"hooks"}, event)                 # no matcher: every stop, every agent type, both triggers
+                (handler,) = group["hooks"]
+                self.assertEqual(set(handler), {"type", "command", "timeout"}, event)
+                self.assertIn(" " + argument, handler["command"])
+            self.assertEqual(hookconfig.validate(config), [])
+
     def test_validator_rejects_the_known_startup_warning_shapes(self):
         good = hookconfig.render()
         cases = {

@@ -6,6 +6,8 @@
 * Observed context: ``context_tokens`` when the payload carries it, else the last assistant ``usage`` in the tail of the session transcript (input +
   cache creation + cache read + output). No usage -> no percentage is claimed and nothing is said.
 * Thresholds: suggest at 70%, firm at 75%, of whichever window applies.
+* Focus note: on a window of 1M or more, ONE calm line per session when context is seen just past 200,000 tokens (200K..250K, about 20%);
+  models that run at 200K never see it.
 * Nudge: at most once per threshold per session and window regime, returned as PostToolUse ``additionalContext`` (one calm line with the real percentage
   and both numbers). The "suggest" nudge is HELD until a phase boundary so it never lands in the middle of editing code: the first Edit/Write after an
   exploration streak (3+ Read/Grep/Glob), or a ``kerno run`` that went fail -> pass (``mark_boundary``). The firm nudge is never held. State lives in
@@ -23,6 +25,8 @@ BIG_WINDOW = 1_000_000
 THRESHOLDS = (70, 75)
 REARM_BELOW = 35
 QUIET_BELOW = (THRESHOLDS[0] - 10) * BASE_WINDOW // 100        # under this no window can be near a threshold: nothing else is looked at
+FOCUS_TOKENS = 200_000
+FOCUS_UNTIL = 250_000          # a note about crossing the mark; a session first seen far beyond it is left alone
 READ_TOOLS = ("Read", "Grep", "Glob")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 EXPLORATION_STREAK = 3
@@ -244,6 +248,22 @@ def _kind(tool) -> str:
     return "read" if tool in READ_TOOLS else ("edit" if tool in EDIT_TOOLS else "other")
 
 
+def focus_note(tokens: int, window: int, session_id) -> str:
+    """The one-time note for long contexts on a big window, else "". The marker file outlives compaction, so it is said once per session."""
+    if not FOCUS_TOKENS <= tokens < FOCUS_UNTIL or window < BIG_WINDOW or tokens * 100 >= THRESHOLDS[0] * window:
+        return ""
+    marker = _state_path(session_id)[:-len(".json")] + ".focus"
+    if os.path.exists(marker):
+        return ""
+    from kerno import platform_io
+    try:
+        platform_io.atomic_write_text(marker, "1")
+    except OSError:
+        return ""
+    return "[kerno] Context ~%s / %s (%d%%) \u2014 consider /clear or kerno session save before switching tasks." % (
+        _fmt(tokens), _fmt(window).replace(".0M", "M"), tokens * 100 // window)
+
+
 def advise(payload: dict):
     """One calm line at the right moment, else None. Never raises. See the module docstring for the phase-boundary rule."""
     tokens, model = observed(payload)
@@ -260,6 +280,9 @@ def advise(payload: dict):
     percent = tokens * 100 / window
     scope = scope_of(cwd)
     session_id = session_id or ("wt-" + scope)
+    note = focus_note(tokens, window, session_id)
+    if note:
+        return note
     state = _load(session_id)
     same = state.get("window") == window
     fired = [t for t in state.get("fired", []) if isinstance(t, int)] if same else []
