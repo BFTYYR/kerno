@@ -50,7 +50,8 @@ def main() -> int:
         settings = json.loads((work / "user" / ".claude" / "settings.json").read_text(encoding="utf-8"))
         command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         entry = (package / "hooks" / "entry.py").as_posix()
-        if entry not in command.replace("\\", "/"):
+        # Windows paths are case-insensitive: Python 3.10 reports "lib\\site-packages" where the hook command says "Lib"
+        if os.path.normcase(entry) not in os.path.normcase(command):
             raise SystemExit("FAILED: hook command does not use the installed entry.py: " + command)
         blocked = run([python, "-I", "-S", entry, "pre-tool"], away, env, expect=2, stdin=b'{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}')
         if "Kerno" not in blocked:

@@ -2,6 +2,7 @@
 
 ## v1.3.0
 
+- After release: the packaging smoke test compares paths case-insensitively on Windows (CI, Python 3.10).
 - **Wiring audit** (new `verify` phase): in a Kerno checkout no orphan module, unregistered or missing command/rule file, or CLI branch calling a missing function; `verify --wiring` requires changed modules of any Python repository to be imported somewhere.
 - **Hollow-code hunter** (new `verify` phase): swallowed errors, tests that check nothing, `NotImplementedError` stubs, silenced tests without a reason. Outside a Kerno checkout older untouched files only warn.
 - **`kerno install-git-hook`:** a git `pre-commit` running `verify --changed --affected-tests --wiring`, chaining an existing hook; it also covers commits made outside the agent.
