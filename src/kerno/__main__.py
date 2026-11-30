@@ -7,6 +7,8 @@
   kerno query --scope events "<term>"                                 past PreCompact/SessionEnd/notes of THIS repository (BM25)
   kerno map [--scope DIR] [--max-chars N]                             compact map of files and top-level symbols (<= 3500 chars)
   kerno sym <name or words> [--limit N]                               where a function/class lives: path, lines, signature, call sites
+  kerno impact <file or symbol> [--depth 2] [--json]                  who depends on it, referencing lines, which tests to run
+  kerno demo                                                          four measurements on a temporary project (no key, no network)
   kerno session save|load|list|delete <alias> [--note ...]            snapshot of branch, status, spec and note for parallel work
   kerno worktree-info [--json]                                        is this a work tree, whose, and is it safe to remove
   kerno instinct add|list|approve|reject|archive|promote|export   evidence-based rules (see: kerno instinct --help)
@@ -141,6 +143,12 @@ def main(argv=None) -> int:
     if cmd in ("scout", "critique", "eye", "distill"):
         from kerno.llm import cli as llm_cli
         return llm_cli.main(cmd, argv[1:])
+    if cmd == "impact":
+        from kerno.symbols import impact
+        return impact.main(argv[1:])
+    if cmd == "demo":
+        from kerno import demo
+        return demo.main(argv[1:])
     if cmd == "worktree-info":
         from kerno import worktree
         return worktree.main(argv[1:])

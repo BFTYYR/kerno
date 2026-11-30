@@ -199,7 +199,7 @@ def phase_tests(root: str, kind: str, timeout: float) -> Phase:
     if cmd[0] not in (sys.executable,) and not _which(cmd[0]):
         return skip("tests", "%s not installed" % cmd[0])
     from kerno.runner import executor
-    rec = executor.run_recorded(cmd, None, timeout, cwd=root)
+    rec = executor.run_recorded(cmd, None, timeout, cwd=root, prove=False)      # the gate as a whole decides, not its test phase alone
     tail = [ln.rstrip()[:160] for ln in rec.summary.splitlines() if ln.strip()][-3:]
     ref = ("run #%d, unfold: kerno query \"<term>\" --id %d" % (rec.run_id, rec.run_id)) if rec.run_id else "run not stored"
     detail = "%s (exit %s; %s)" % (" ".join(os.path.basename(c) if i == 0 else c for i, c in enumerate(cmd))[:80], rec.code, ref)
@@ -383,6 +383,7 @@ def phase_diff_changed(root: str, files: List[str], base: Optional[str]) -> Phas
 
 def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=()) -> Dict:
     """Lint, security and diff on the changed files only: older debt in untouched files cannot fail the gate. Types and tests are not run."""
+    started_at = time.time()
     files = changed_set(root, base, scope)
     kind = detect_kind(root)
 
@@ -393,7 +394,25 @@ def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=()
              ("security", lambda: phase_security_changed(root, files)), ("diff", lambda: phase_diff_changed(root, files, base)))
     phases = [_skipped(name) if name in skip else _timed(step) for name, step in steps]
     verdict = "FAIL" if any(p.status == "FAIL" for p in phases) else "PASS"
-    return {"verdict": verdict, "kind": kind, "root": root, "scope": scope, "changed_files": files, "phases": phases}
+    affected = _affected_tests(root, files)
+    if affected:
+        for phase in phases:
+            if phase.name == "tests" and phase.status == "SKIP":
+                phase.detail += "\nrun these first (they depend on the changed files): " + ", ".join(affected[:8])
+    _record(root, phases, verdict, "kerno verify --changed", started_at, scope)
+    return {"verdict": verdict, "kind": kind, "root": root, "scope": scope, "changed_files": files, "affected_tests": affected, "phases": phases}
+
+
+def _affected_tests(root: str, files) -> list:
+    try:
+        from kerno.symbols import impact, indexer
+        sources = [f for f in files if indexer.lang_of(f)]
+        if not sources:
+            return []
+        report = impact.analyze([os.path.join(root, f) for f in sources[:40]], cwd=root, max_references=0)
+        return sorted(set(report["affected_tests"]) | {f for f in sources if impact.is_test(f)})
+    except Exception:
+        return []           # an extra hint only
 
 
 def _skipped(name: str) -> Phase:
@@ -403,12 +422,33 @@ def _skipped(name: str) -> Phase:
 def run(root: str, scope: str = ".", test_timeout: float = TEST_TIMEOUT, skip=()) -> Dict:
     """``skip``: phase names left out on request (always an explicit SKIP). ``--skip tests`` is how to verify a repository you must not execute anything in."""
     kind = detect_kind(root)
+    started_at = time.time()
     steps = (("lint", lambda: phase_lint(root, kind, scope)), ("types", lambda: phase_types(root, kind, scope)),
              ("tests", lambda: phase_tests(root, kind, test_timeout)), ("security", lambda: phase_security(root, scope)), ("diff", lambda: phase_diff(root, scope)))
     phases = [_skipped(name) if name in skip else _timed(step) for name, step in steps]
     failed = sum(1 for p in phases if p.status == "FAIL")
     verdict = "FAIL" if failed else "PASS"
+    _record(root, phases, verdict, "kerno verify" + ("" if scope in (".", "") else " --scope " + scope), started_at, scope)
     return {"verdict": verdict, "kind": kind, "root": root, "scope": scope, "phases": phases}
+
+
+def _record(root: str, phases, verdict: str, command: str, started_at: float, scope: str = ".") -> bool:
+    """Feed the evidence gate and the learning loop. A run that checked nothing, or only part of the tree (``--scope``), proves nothing."""
+    try:
+        from kerno import evidence
+        from kerno.instincts import engine
+        owner = project.resolve(root)
+        for phase in phases:
+            if phase.name in ("lint", "types", "security") and phase.status in ("PASS", "WARN", "FAIL"):
+                engine.observe_gate(owner.repo_id, "verify:" + phase.name, phase.status == "FAIL", "`kerno verify` %s" % phase.name,
+                                    phase.detail.split("\n")[0][:120])
+        if verdict == "FAIL":
+            return evidence.record_red(root)
+        if scope in (".", "") and any(p.name != "diff" and p.status in ("PASS", "WARN") for p in phases):
+            return evidence.record_green(root, command, started_at)
+        return False
+    except Exception:
+        return False        # bookkeeping must never change a verdict
 
 
 def render(result: Dict) -> str:

@@ -243,3 +243,10 @@ güvenli FTS5, Go/Rust sembolleri, günlük budaması + WAL, tam-yığın `budge
 Sınırlar: (1) dalı kaydedilmemiş eski spekler her dalda geri düşüş olarak görünür; dalın kendi aktif speki varsa o öne geçer. (2) Anlık görüntü budanmayan
 `session_notes` tablosunda tutulur, `session_events` yalnız arama içindir. (3) openai/openrouter/ollama yalnız sahte sunucuyla denendi.
 (4) Eski kök testleri artık yalıtılmış bir kullanıcı klasörüyle koşar; bir `Path.home` yaması yeni modülü hedefler. Hiçbir doğrulama gevşetilmedi.
+
+## 20. v1.1.0: paketleme, kanıt kapısı, impact, kapalı döngü, demo (30 Kasım 2026)
+
+Bilinen mimari sınırlar: (1) `impact` büyük depoda yavaş (kalıcı kenar tablosu ve git dizinine dayalı değişiklik tespiti gerekir). (2) Kanıt kapısı "değişiklikten
+sonra bir şey geçti mi" bakar; ilgili testin koşup koşmadığını bilmez (`pytest -k tek_test` de yeşil sayılır). (3) Yineleme cezası TDD'nin kırmızı adımıyla
+karışabilir; günde bir kezle sınırlandı. (4) `reject` durumu `archived` yapılmadı: `rejected` kalır (bir daha önerilmez). (5) `git commit` kapısı yalnız ajanın
+`Bash` aracını görür.

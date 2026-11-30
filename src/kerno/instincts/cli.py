@@ -10,7 +10,7 @@ from kerno.instincts import engine
 
 USAGE = """usage: kerno instinct <command>
   add --rule "<rule>" --evidence "<what happened>" [--approve]
-  list [--status candidate|approved|rejected|archived|active|all] [--all-projects]
+  list [--candidates | --status candidate|approved|rejected|archived|active|all] [--all-projects]
   approve <id> | reject <id> | archive <id>
   confirm <id> (+0.15) | contradict <id> (-0.25)   confidence maths; 0.05 is lost per 30 idle days; only approved rules >= 0.60 reach a session
   import <file.json>            candidates from a shared file (redacted; entries with paths or code are rejected)
@@ -46,8 +46,9 @@ def main(args: List[str]) -> int:
         if command == "list":
             parser.add_argument("--status", default="active", choices=list(engine.STATUSES) + ["active", "all"])
             parser.add_argument("--all-projects", action="store_true")
+            parser.add_argument("--candidates", action="store_true", help="same as --status candidate")
             ns = parser.parse_args(rest)
-            rows = engine.list_rules(None if ns.all_projects else here, ns.status)
+            rows = engine.list_rules(None if ns.all_projects else here, "candidate" if ns.candidates else ns.status)
             print("\n".join(_line(r) for r in rows) if rows else "no instincts")
             return 0
         if command in ("approve", "reject", "archive"):

@@ -272,6 +272,30 @@ class MaintenanceTest(Env):
         self.assertEqual(self.hook("session-end", {"cwd": repo}, cwd=repo).returncode, 0)          # fail-open
 
 
+class CrossPlatformFixesTest(Env):
+    def test_a_lock_while_opening_is_retried_and_other_errors_are_not(self):
+        import sqlite3
+        real, failures = db.migrate, [sqlite3.OperationalError("database is locked")] * 2
+
+        def flaky(conn):
+            if failures:
+                raise failures.pop()
+            return real(conn)
+
+        with mock.patch.object(db, "migrate", flaky):
+            db.connect().close()
+        self.assertEqual(failures, [])
+        with mock.patch.object(db, "migrate", side_effect=sqlite3.OperationalError("disk I/O error")) as broken:
+            with self.assertRaises(sqlite3.OperationalError):
+                db.connect()
+        self.assertEqual(broken.call_count, 1)
+
+    def test_a_windows_interpreter_path_never_keeps_backslashes_on_any_system(self):
+        command = hookconfig.hook_command("pre-tool", "C:\\Python312\\python.exe")
+        self.assertNotIn("\\", command)
+        self.assertIn('"C:/Python312/python.exe"', command)
+
+
 class BudgetAndHookRepairTest(Env):
     def setUp(self):
         super().setUp()

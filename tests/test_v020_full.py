@@ -448,7 +448,7 @@ class SessionNotesAndInstallerTest(Env):
             self.assertIn("session_memory", fh.read())
 
     def test_every_slash_command_ships(self):
-        self.assertEqual(len(installer.COMMAND_FILES), 19)
+        self.assertEqual(len(installer.COMMAND_FILES), 20)
         self.assertEqual(set(installer._command_sources()), set(installer.COMMAND_FILES))
 
 

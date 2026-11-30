@@ -60,6 +60,25 @@ def _signatures(root: str, files) -> str:
     return "\n".join("%s:%d %s" % row for row in rows[:200])
 
 
+IMPACT_CAP = 2000
+
+
+def callers(root: str, files) -> str:
+    """What else depends on the changed files: dependents, the lines that mention them and the tests. Redacted, secret files left out, <= 2,000 characters."""
+    from kerno.shield import redactor
+    from kerno.symbols import impact, indexer
+    sources = [f for f in files if indexer.lang_of(f) and context.allowed(root, f)][:10]
+    if not sources:
+        return ""
+    report = impact.analyze([os.path.join(root, f) for f in sources], cwd=root, max_references=40)
+    keep = [d for d in report["blast_radius"] if not context.blocked(d["file"])]
+    lines = ["depends on the change: " + (", ".join("%s (depth %d)" % (d["file"], d["depth"]) for d in keep[:15]) or "nothing found")]
+    lines += [r for r in report["references"] if not context.blocked(r.split(":", 1)[0])]
+    lines.append("tests that reach it: " + (", ".join(report["affected_tests"][:10]) or "none found"))
+    text = redactor.redact("\n".join(lines))
+    return text if len(text) <= IMPACT_CAP else text[:IMPACT_CAP - 15] + "\n[... cut ...]"
+
+
 def run(base: str = "HEAD", slug: str = "", root=None) -> dict:
     settings = client.Settings().require()
     root = root or context.repo_root()
@@ -70,8 +89,10 @@ def run(base: str = "HEAD", slug: str = "", root=None) -> dict:
     diff, files, withheld = collect_diff(root, base)
     if not diff:
         raise client.LLMError("nothing to review: no readable change against %s" % base)
-    body = "# Spec\n%s\n\n# Symbols in changed files\n%s\n\n# Diff\n%s" % (
-        "[%s, %s] %s" % (spec["slug"], spec["gear"], spec["summary"]) if spec else "(no spec saved: answer stage 1 with verdict no_spec)", _signatures(root, files), diff)
+    impact_text = callers(root, files)
+    body = "# Spec\n%s\n\n# Symbols in changed files\n%s\n\n# Callers and tests outside the diff (static import graph)\n%s\n\n# Diff\n%s" % (
+        "[%s, %s] %s" % (spec["slug"], spec["gear"], spec["summary"]) if spec else "(no spec saved: answer stage 1 with verdict no_spec)",
+        _signatures(root, files), impact_text or "(none)", diff)
     result = client.chat("critique", prompts.CRITIQUE, body, "# Review the diff above.", thinking=True, max_tokens=8000, settings=settings)
     result.update(files=files, withheld=withheld, report=normalize(result["json"], files))
     return result

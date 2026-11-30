@@ -204,6 +204,25 @@ MIGRATIONS = (
         "ALTER TABLE spec_capsules_v2 RENAME TO spec_capsules",
         "CREATE INDEX IF NOT EXISTS idx_specs_active ON spec_capsules(repo_id, branch, status, updated_at)",
     )),
+    (10, (
+        # v1.1.0: evidence freshness, cached imports, closed-loop instincts, last known state of each gate.
+        """CREATE TABLE IF NOT EXISTS verification_state (
+            repo_id TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', last_code_edit_at REAL, last_edited_files_json TEXT NOT NULL DEFAULT '[]',
+            last_green_verify_at REAL, last_green_command TEXT NOT NULL DEFAULT '', PRIMARY KEY (repo_id, branch)
+        )""",
+        """CREATE TABLE IF NOT EXISTS file_imports (
+            repo_id TEXT NOT NULL, rel_path TEXT NOT NULL, mtime_ns INTEGER NOT NULL, file_size INTEGER NOT NULL, imports_json TEXT NOT NULL,
+            PRIMARY KEY (repo_id, rel_path)
+        )""",
+        """CREATE TABLE IF NOT EXISTS gate_state (
+            repo_id TEXT NOT NULL, gate_key TEXT NOT NULL, failing INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL,
+            PRIMARY KEY (repo_id, gate_key)
+        )""",
+        "ALTER TABLE instincts ADD COLUMN pattern_key TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE instincts ADD COLUMN inject_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE instincts ADD COLUMN recurrence_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE instincts ADD COLUMN last_recurrence_at REAL NOT NULL DEFAULT 0",
+    )),
 )
 LATEST = MIGRATIONS[-1][0]
 
@@ -212,13 +231,24 @@ def connect(path=None) -> sqlite3.Connection:
     target = path if path is not None else config.db_path()
     if path is None:
         config.home().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
-    conn.execute("PRAGMA busy_timeout=%d" % BUSY_TIMEOUT_MS)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    migrate(conn)
-    return conn
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    pause = 0.01
+    while True:
+        conn = sqlite3.connect(str(target), timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        try:
+            conn.execute("PRAGMA busy_timeout=%d" % BUSY_TIMEOUT_MS)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            migrate(conn)
+            return conn
+        except sqlite3.OperationalError as exc:
+            # the busy handler is not consulted for every lock (switching a fresh database to WAL while others open it): retry here
+            conn.close()
+            if not ("locked" in str(exc) or "busy" in str(exc)) or time.monotonic() >= deadline:
+                raise
+            time.sleep(pause)
+            pause = min(pause * 2, 0.25)
 
 
 def migrate(conn: sqlite3.Connection) -> int:

@@ -46,7 +46,7 @@ def _exit_code_line(text: str) -> str:
 def _is_kerno_command(command: str) -> bool:
     """``kerno run`` / ``kerno query`` output is already folded (and capped): never fold it again."""
     low = command.lower()
-    return ("kerno" in low) and any(mark in low for mark in (" query", " run ", " run--", " search", " map", " sym ", " doctor", " spec ", " audit", " budget", " rules ", " scout", " critique", " eye ", " distill", " worktree-info", " session "))
+    return ("kerno" in low) and any(mark in low for mark in (" query", " run ", " run--", " search", " map", " sym ", " doctor", " spec ", " audit", " budget", " rules ", " scout", " critique", " eye ", " distill", " worktree-info", " session ", " impact", " demo"))
 
 
 def _read_persisted(path):
@@ -162,6 +162,8 @@ def handle(payload: dict) -> int:
     if config.profile() == "minimal":
         return 0
     off = config.disabled()
+    if payload.get("tool_name") in ("Edit", "Write", "NotebookEdit", "MultiEdit") and "evidence_gate" not in off:
+        _record_edit(payload)
     folded = None if "post_fold" in off else _fold(payload)
     advice = None if "compact_nudge" in off else _advice(payload)
     if config.profile() == "strict" and payload.get("tool_name") == "Grep" and "grep_nudge" not in off:
@@ -212,6 +214,16 @@ def _grep_hint(payload: dict):
         return "[kerno] Tip: `%s sym %s` returns the definition, signature and call sites in one compact answer." % (hookconfig.cli_prefix(), pattern)
     except Exception:
         return None             # advisory only
+
+
+def _record_edit(payload: dict) -> bool:
+    try:
+        from kerno import evidence
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+        return evidence.record_edit(str(tool_input.get("file_path") or tool_input.get("notebook_path") or ""), cwd)
+    except Exception:
+        return False        # evidence is best effort: it must never affect an edit
 
 
 def _advice(payload: dict):

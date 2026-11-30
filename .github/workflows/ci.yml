@@ -31,5 +31,9 @@ jobs:
         run: python -m kerno print-hooks
       - name: Unit tests (includes the schema and privacy tests)
         run: python -m unittest discover -s tests
+      - name: Package installs and works outside the source tree
+        run: |
+          python -m pip install setuptools wheel
+          python benchmarks/packaging_smoke.py
       - name: Kerno verifies itself
         run: python -m kerno verify

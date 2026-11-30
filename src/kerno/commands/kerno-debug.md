@@ -9,6 +9,8 @@ No fix before the root cause is known. Run commands through `{{KERNO}} run -- <c
 
 **Phase 1, trace the root cause.** Read the whole error. Reproduce it. Check what changed (git diff, log). Follow the bad value backwards from where it fails to where it is born. In multi-component paths, log at each boundary before guessing.
 
+Before changing anything, `{{KERNO}} impact <file>` shows who depends on it and which tests to run.
+
 **Phase 2, compare patterns.** Find a working example of the same thing in this repository. List every difference, however small.
 
 **Phase 3, minimal hypothesis.** State one: "X happens because Y". Test it with the smallest possible change or probe, one variable at a time. Wrong: form a new hypothesis, do not stack fixes.

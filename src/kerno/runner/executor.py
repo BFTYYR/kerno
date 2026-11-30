@@ -86,9 +86,25 @@ def execute(argv: Optional[List[str]] = None, shell_command: Optional[str] = Non
     return code, text, (time.perf_counter() - started) * 1000
 
 
+def _prove(cwd, command_norm: str, code: int, started_at: float) -> bool:
+    """A test or lint command that passed is evidence; one that failed withdraws it and counts against a rule that was meant to prevent that."""
+    try:
+        from kerno import evidence, project
+        from kerno.instincts import engine
+        if code not in engine.IGNORED_EXITS and code != 0:
+            engine.recurrence(project.resolve(cwd).repo_id, command_norm)
+        if not evidence.is_proving_command(command_norm):
+            return False
+        return evidence.record_green(cwd, command_norm, started_at) if code == 0 else evidence.record_red(cwd)
+    except Exception:
+        return False        # bookkeeping must never change an exit code
+
+
 def run_recorded(argv: Optional[List[str]] = None, shell_command: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT,
-                 max_chars: int = DEFAULT_MAX_CHARS, cwd: Optional[str] = None, path: Optional[str] = None) -> Recorded:
+                 max_chars: int = DEFAULT_MAX_CHARS, cwd: Optional[str] = None, path: Optional[str] = None, prove: bool = True) -> Recorded:
     """Execute, redact, fold when big, store the run (always) and let the instinct engine look at fail -> pass pairs. Does not print."""
+    import time
+    started_at = time.time()
     code, raw, duration = execute(argv, shell_command, timeout, cwd)
     raw = redactor.redact(raw)                      # redact first: both the printed and the stored text
     shown = shell_command if shell_command is not None else " ".join(argv or [])
@@ -105,6 +121,8 @@ def run_recorded(argv: Optional[List[str]] = None, shell_command: Optional[str] 
     if run_id is not None and "instinct_observer" not in config.disabled():
         from kerno import pressure
         engine.after_run(store.project_id(cwd), run_id, norm, code, path, scope=pressure.scope_of(cwd))
+        if prove:
+            _prove(cwd, norm, code, started_at)
     return Recorded(code, raw, summary, run_id, kind, folded, raw_bytes, len(summary.encode("utf-8", "replace")), duration)
 
 

@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.0.1.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.1.0.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -14,7 +14,7 @@ Needs Python 3.10+ and git. No pip packages, no Node.
 git clone <repository-url> kerno
 cd kerno
 python bin/kerno_cli.py install --scope user --dry-run     # shows what would change, writes nothing
-python bin/kerno_cli.py install --scope user               # backs up ~/.claude/settings.json, adds hooks and 19 slash commands
+python bin/kerno_cli.py install --scope user               # backs up ~/.claude/settings.json, adds hooks and 20 slash commands
 python bin/kerno_cli.py doctor
 ```
 
@@ -23,6 +23,24 @@ python bin/kerno_cli.py doctor
 - **macOS / Linux:** use `python3` if `python` is not Python 3.10+.
 - **One project only:** `install --scope project --target <dir>`. **Remove:** `uninstall --scope user` (only Kerno's own entries).
 - Keep the cloned folder: the hooks run from it.
+
+**Or install it as a package** (the hooks then run from the installed copy): `pip install .` (or `pipx install .`), then `kerno install --scope user`.
+
+**See it work first:** `kerno demo` (or `python bin/kerno_cli.py demo`) needs no key and no network, uses a temporary project and deletes it. One run on Windows 10:
+
+```
+1 output fold          60567 B -> 147 B (99.8% smaller); hidden line found again: yes
+2 map / sym / impact   42 / 12 / 15 ms; changing price.py reaches 3 file(s), test: tests/test_cart.py
+3 evidence gate        STALE_EVIDENCE (...); after a green run: fresh
+4 budget / doctor      passive boot ~162 tokens; doctor: GREEN
+```
+
+The log in step 1 is synthetic and extremely repetitive; expect far smaller ratios on real output (see the benchmarks below).
+
+## Impact and the evidence gate
+
+- `kerno impact src/billing.py` lists the files that import it (two levels), the lines that mention it and the tests that reach it. It reads imports only: a lower bound.
+- **Evidence gate:** if code changed after the last passing run, `git commit` / `gh pr create` from the agent gets a warning; with `--profile strict` it is blocked until `kerno verify --changed` passes. It checks that something passed after the change, not that the right thing was tested.
 
 `pip install .` also provides a `kerno` command. Profiles: `--profile minimal` (shield only), `standard` (default), `strict`.
 
@@ -38,10 +56,12 @@ python bin/kerno_cli.py doctor
 | **Instincts** | A rule becomes a candidate only on evidence (fail, then pass). Nothing reaches the model until you approve it. |
 | **Spec capsules** (`kerno spec`) | The agreed goal of THIS branch survives compaction and new chats as one block (<= 450 characters); parallel worktrees do not see each other's. |
 | **`kerno worktree-info`** | Which work tree, which branch, how dirty, and whether it is safe to remove. |
+| **`kerno impact`** | Static blast radius and affected tests for a file or symbol (Python, JS/TS, Go, Rust). |
+| **Evidence gate** | No silent commit of code that changed after the last passing run (warn; block in `strict`). |
 | **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff. A missing tool is an explicit SKIP, never a silent PASS. |
 | **`kerno audit` / `kerno budget`** | Read-only security score of the agent configuration (never prints secret values); what every new chat costs before the first message. |
 | **`kerno doctor [--fix]`** | Hook errors, estimated Net-ROI, dead weight, conflicting hooks, LLM spend; `--fix` does four narrow repairs. |
-| **19 slash commands** | `/kerno-brainstorm`, `-plan`, `-tdd`, `-debug`, `-review`, `-ui-audit`, `-finish`, `-audit`, `-budget`, `-doctor`, `-verify`, `-instincts`, `-query`, `-map`, `-sym`, and optional `-scout`, `-critique`, `-eye`, `-distill`. Each is at most 55 lines and 2,200 bytes. |
+| **20 slash commands** | `/kerno-brainstorm`, `-plan`, `-tdd`, `-debug`, `-review`, `-ui-audit`, `-finish`, `-audit`, `-budget`, `-doctor`, `-verify`, `-instincts`, `-query`, `-map`, `-sym`, `-impact`, and optional `-scout`, `-critique`, `-eye`, `-distill`. Each is at most 55 lines and 2,200 bytes. |
 
 ## How it compares
 
@@ -135,6 +155,8 @@ capsules are keyed by worktree and branch.
 - `verify --changed` runs no types and no tests.
 - The shield sees only the agent's `Bash` tool calls: commands you type yourself (or other shell tools) are not gated.
 - Go and Rust symbols come from line-based patterns, not a parser: unusual formatting is missed.
+- `kerno impact` takes ~40 ms on a small repository but ~0.5 s warm (16 s cold) on a 1,900-file one in our measurement.
+- The evidence gate adds ~0.3 s to `git commit` commands, and a partial test run (`pytest -k one`) also counts as proof.
 - The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.
 - LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
 - Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.

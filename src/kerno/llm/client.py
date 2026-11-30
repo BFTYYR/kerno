@@ -54,6 +54,15 @@ class Capped(LLMError):
     pass
 
 
+DRY_RUN = False                      # set by the CLI for --dry-run: build the request, report it, send nothing
+
+
+class DryRun(LLMError):
+    def __init__(self, info: dict):
+        super().__init__("dry run")
+        self.info = info
+
+
 class BadReply(LLMError):
     """The provider answered, but not with a usable JSON object. Carries what is needed to diagnose (and, for scout, retry) it."""
 
@@ -103,6 +112,13 @@ class Settings:
 
     def require(self) -> "Settings":
         """Raise ``NotConfigured`` with the one line that fixes it; no network happens before this passes."""
+        if DRY_RUN:                  # nothing will be sent: show what WOULD go to the default provider
+            if self.provider not in PROVIDER_CAPABILITIES or self.provider == "off":
+                self.provider, self.capabilities = "deepseek", PROVIDER_CAPABILITIES["deepseek"]
+                self.base_url = self.capabilities["base_url"]
+            self.model = self.model or "deepseek-flash"
+            self.vision_model = self.vision_model or self.model
+            return self
         hint = "set KERNO_LLM_PROVIDER=deepseek and DEEPSEEK_API_KEY=... in ~/.kerno/.env (see .env.example); the Kerno core works without it."
         if self.provider == "off":
             raise NotConfigured("LLM specialists are off: " + hint)
@@ -282,6 +298,14 @@ def chat(specialist: str, system: str, context: str, task: str, *, images=(), th
         body["thinking"] = {"type": "enabled" if think else "disabled"}
     if settings.capabilities["supports_json_mode"]:
         body["response_format"] = {"type": "json_object"}
+    if DRY_RUN:
+        low_tokens = (len(system) + len(text)) // 4 + 400 * len(images)
+        high_tokens = (len(system) + len(text)) // 3 + 1500 * len(images)
+        peak, off_peak = 1769997600, 1769860800          # a Monday 02:00 UTC and a Saturday: only the tariff matters
+        raise DryRun({"specialist": specialist, "provider": settings.provider, "model": model, "bytes": len(json.dumps(body).encode("utf-8")),
+                      "tokens_low": low_tokens, "tokens_high": high_tokens, "max_output": max_tokens, "truncated": truncated,
+                      "usd_low": pricing.cost(settings.provider, model, low_tokens, 0, 200, off_peak),
+                      "usd_high": pricing.cost(settings.provider, model, 0, high_tokens, max_tokens, peak)})
     reserve = pricing.cost(settings.provider, model, 0, (len(system) + len(text)) // 3 + 1500 * len(images), max_tokens)
     row = _reserve(settings, specialist, model, reserve)
     headers = {"Content-Type": "application/json", "User-Agent": "kerno"}

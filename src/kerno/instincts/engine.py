@@ -27,6 +27,8 @@ CONF_CANDIDATE = 0.45
 CONF_APPROVED = 0.85
 CONF_CONFIRM = 0.15
 CONF_CONTRADICT = 0.25
+CONF_RECURRENCE = 0.20
+RECURRENCE_COOLDOWN = 86400.0        # one penalty a day: a red-green loop must not erase a rule in five minutes
 CONF_CAP = 0.95
 CONF_INJECT_MIN = 0.60
 CONF_GLOBAL_MIN = 0.80
@@ -301,11 +303,70 @@ def after_run(owner: str, run_id: int, command_norm: str, exit_code: Optional[in
             if len(rule) > MAX_RULE:
                 rule = rule[:MAX_RULE - 3] + "..."
             summary = "fail #%d exit=%s -> pass #%d%s" % (prev[0], prev[1], run_id, ("; first error: " + first_error) if first_error else "")
-            return add(rule, summary, owner, source="kerno_run", fail_run_id=prev[0], pass_run_id=run_id, conn=conn)
+            made = add(rule, summary, owner, source="kerno_run", fail_run_id=prev[0], pass_run_id=run_id, conn=conn)
+            if made:
+                conn.execute("UPDATE instincts SET pattern_key=? WHERE id=? AND pattern_key=''", (command_norm, made["id"]))
+            return made
         finally:
             conn.close()
     except Exception:
         return None            # evidence is best effort and must never break a command run
+
+
+def recurrence(repo_id: str, pattern_key: str, path: Optional[str] = None, now: Optional[float] = None) -> int:
+    """The thing an APPROVED rule was about failed again: -0.20 (at most once a day), and below the injection floor the rule is archived."""
+    if not pattern_key:
+        return 0
+    now = time.time() if now is None else now
+    conn = db.connect(path)
+    try:
+        rows = conn.execute("SELECT id, confidence, last_active_at FROM instincts WHERE pattern_key=? AND status='approved' AND scope IN (?, 'global') "
+                            "AND last_recurrence_at <= ?", (pattern_key, repo_id, now - RECURRENCE_COOLDOWN)).fetchall()
+        for instinct_id, confidence, active in rows:
+            lowered = max(0.0, effective(confidence, active, now) - CONF_RECURRENCE)
+            conn.execute("UPDATE instincts SET recurrence_count=recurrence_count+1, confidence=?, last_recurrence_at=?, last_active_at=?, updated_at=?, status=? WHERE id=?",
+                         (lowered, now, now, now, "archived" if lowered < CONF_INJECT_MIN - 1e-9 else "approved", instinct_id))
+        return len(rows)
+    finally:
+        conn.close()
+
+
+def observe_gate(repo_id: str, gate_key: str, failing: bool, label: str, detail: str = "", path: Optional[str] = None) -> Optional[dict]:
+    """Remember the last state of a deterministic gate; FAIL followed by PASS is evidence for a candidate rule, FAIL on a ruled gate is a recurrence."""
+    conn = db.connect(path)
+    try:
+        row = conn.execute("SELECT failing, detail FROM gate_state WHERE repo_id=? AND gate_key=?", (repo_id, gate_key)).fetchone()
+        conn.execute("INSERT OR REPLACE INTO gate_state(repo_id, gate_key, failing, detail, updated_at) VALUES (?,?,?,?,?)",
+                     (repo_id, gate_key, 1 if failing else 0, normalize_rule(detail)[:200] if failing else "", time.time()))
+    finally:
+        conn.close()
+    if failing:
+        if not (row and row[0]):
+            recurrence(repo_id, gate_key, path)
+        return None
+    if not (row and row[0]):
+        return None
+    rule = ("%s is a gate in this project: it failed before and passed after a fix. Run it before calling work done." % label)[:MAX_RULE]
+    try:
+        made = add(rule, "gate %s: FAIL -> PASS; was: %s" % (gate_key, row[1] or "?"), repo_id, source="kerno_run", path=path)
+    except InstinctError:
+        return None
+    if made:
+        conn = db.connect(path)
+        try:
+            conn.execute("UPDATE instincts SET pattern_key=? WHERE id=?", (gate_key, made["id"]))
+        finally:
+            conn.close()
+    return made
+
+
+def count_injection(rules: List[str], repo_id: str, path: Optional[str] = None) -> int:
+    conn = db.connect(path)
+    try:
+        return sum(conn.execute("UPDATE instincts SET inject_count=inject_count+1 WHERE rule_text=? AND status='approved' AND scope IN (?, 'global')",
+                                (rule, repo_id)).rowcount for rule in rules)
+    finally:
+        conn.close()
 
 
 def record_guard_block(repo_id: str, reason: str, path: Optional[str] = None) -> Optional[dict]:

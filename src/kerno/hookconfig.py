@@ -15,19 +15,26 @@ from typing import Dict, List, Optional
 COMMAND_HANDLER_KEYS = ("type", "if", "command", "args", "timeout", "statusMessage", "once", "async", "asyncRewake", "shell", "onFailure")
 MATCHER_GROUP_KEYS = ("matcher", "hooks")
 TOP_LEVEL_KEYS = ("hooks",)
-ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_hook.py"
+# A source checkout keeps its thin ``bin/kerno_hook.py`` (existing installations stay valid); an installed package uses the entry point inside it.
+_CHECKOUT_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_hook.py"
+PACKAGE_ENTRY = Path(__file__).resolve().parent / "hooks" / "entry.py"
+ENTRY = _CHECKOUT_ENTRY if _CHECKOUT_ENTRY.exists() else PACKAGE_ENTRY
 CLI_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_cli.py"
 TOOL_MATCHER = "Bash|Read|Edit|Write|NotebookEdit"
 POST_MATCHER = "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob"      # Bash: fold output; every listed tool: context-pressure nudge
 
 
+def _slashes(path) -> str:
+    """Forward slashes. ``as_posix`` alone leaves a Windows drive path untouched when this runs on Linux or macOS."""
+    text = Path(path).as_posix()
+    return text.replace("\\", "/") if text[1:3] == ":\\" else text
+
+
 def hook_command(event: str, interpreter: Optional[str] = None, entry: Optional[Path] = None, profile: Optional[str] = None) -> str:
     """Plain string command (shell form). Forward slashes: backslashes are escape characters in Git Bash, and Windows Python accepts ``/``.
     ``-I -S``: isolated + no ``site`` import; Kerno is pure stdlib so it needs neither site-packages nor user site (and starts faster)."""
-    py = Path(interpreter or sys.executable).as_posix()
-    script = Path(entry or ENTRY).as_posix()
-    if entry is None and not Path(ENTRY).exists():          # installed from a wheel: no bin/ next to the package, so use the module (site-packages must stay on)
-        return '"%s" -I -m kerno hook %s%s' % (py, event, " --profile=%s" % profile if profile in ("minimal", "strict") else "")
+    py = _slashes(interpreter or sys.executable)
+    script = _slashes(entry or ENTRY)
     suffix = " --profile=%s" % profile if profile in ("minimal", "strict") else ""        # standard is the default: no flag, shortest command
     return '"%s" -I -S "%s" %s%s' % (py, script, event, suffix)
 

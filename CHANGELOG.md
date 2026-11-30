@@ -1,7 +1,17 @@
 # Changelog
 
+## v1.1.0
+
+- **Installable package:** the hook entry point ships inside the package (`kerno/hooks/entry.py`); a source checkout keeps `bin/kerno_hook.py`. `benchmarks/packaging_smoke.py` installs into a venv and checks from outside the tree (also in CI). `install --dry-run` spells out the plan; `uninstall --clean` removes every Kerno hook and command.
+- **Evidence gate** (migration 10): code changed (agent edits, or modification times of changed files) after the last passing run -> `git commit` / `gh pr create` gets a `STALE_EVIDENCE` line (`standard`) or is blocked (`strict`). `KERNO_ALLOW_UNVERIFIED=1` or `KERNO_DISABLED=evidence_gate` turn it off. A red run withdraws the proof; a run that checked nothing proves nothing.
+- **`kerno impact`:** dependents (Python, JS/TS, Go, Rust), referencing lines and affected tests; `verify --changed` names the tests to run first; `/kerno-impact` (20 commands).
+- **`critique`** receives the callers and tests of the changed files; every specialist has `--dry-run` (nothing sent, size and cost estimate).
+- **Closed loop:** `verify` gates that go FAIL -> PASS become candidates; injections and recurrences are counted; a recurrence costs 0.20 at most once a day.
+- **`kerno demo`:** four measurements on a temporary project.
+
 ## v1.0.1
 
+- Fixes found by the first CI run (Linux, macOS, Windows): opening a fresh database retries on a lock; a Windows interpreter path is written with forward slashes on every system; a test no longer depends on the bytecode timestamp resolution.
 - **Specs are per branch** (migration 9): a session only sees its own branch's specs (plus rows with no recorded branch); `spec list --all-branches`.
 - **Compaction nudge** state is per session (fallback: work tree + branch); the `kerno run` fail -> pass boundary no longer reaches other repositories.
 - **`session save <alias> [--note]`** now snapshots branch, `git status`, the active spec and the note (<= 2,500 characters, redacted).

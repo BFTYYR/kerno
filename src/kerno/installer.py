@@ -21,7 +21,8 @@ from typing import Dict, List, Optional, Tuple
 
 from kerno import hookconfig, platform_io
 
-MARKER = "kerno_hook.py"
+MARKERS = ("kerno_hook.py", "kerno/hooks/entry.py", " -m kerno hook ")
+MARKER = MARKERS[0]
 PROFILES = ("minimal", "standard", "strict")
 EVENTS_BY_PROFILE = {
     "minimal": ("PreToolUse",),
@@ -33,7 +34,7 @@ CONFLICT_PATTERN = re.compile(r"ctx[-_]slim|trim_output|session_memory\.py|(?<![
 
 COMMAND_MARK = "kerno-managed"
 COMMAND_FILES = tuple("kerno-%s.md" % name for name in (
-    "doctor", "verify", "instincts", "query", "map", "sym",                                    # tools
+    "doctor", "verify", "instincts", "query", "map", "sym", "impact",                                    # tools
     "brainstorm", "plan", "tdd", "debug", "review", "ui-audit", "finish", "audit", "budget",                              # workflow
     "scout", "critique", "eye", "distill"))                   # optional LLM specialists
 
@@ -100,7 +101,7 @@ def load(path: Path) -> Tuple[Dict, str]:
 
 def is_kerno(handler) -> bool:
     command = str(handler.get("command", "")) if isinstance(handler, dict) else ""
-    return MARKER in command or " -m kerno hook " in command
+    return any(marker in command.replace("\\", "/") for marker in MARKERS)
 
 
 def strip_kerno(settings: Dict) -> int:
@@ -259,6 +260,50 @@ def run(action: str, path: Path, profile: str = "standard", dry_run: bool = Fals
     return report
 
 
+def clean(base_dir: Path, dry_run: bool) -> Dict:
+    """``uninstall --clean``: Kerno's hooks from settings.json AND settings.local.json, and every ``kerno-managed`` command file (also ones an older
+    version installed). Backups and ``~/.kerno`` data are kept: they are yours."""
+    removed_hooks, removed_commands, backups = 0, [], []
+    for name in ("settings.json", "settings.local.json"):
+        path = base_dir / ".claude" / name
+        if not path.exists():
+            continue
+        settings, newline = load(path)
+        original = copy.deepcopy(settings)
+        count = strip_kerno(settings)
+        if count and settings != original:
+            removed_hooks += count
+            if not dry_run:
+                backups.append(str(_backup(path)))
+                if settings:
+                    platform_io.atomic_write_bytes(path, _serialize(settings, newline))
+                else:
+                    path.unlink()
+    folder = base_dir / ".claude" / "commands"
+    for path in sorted(folder.glob("kerno-*.md")) if folder.is_dir() else []:
+        if COMMAND_MARK in path.read_text(encoding="utf-8", errors="replace"):
+            removed_commands.append(path.name)
+            if not dry_run:
+                path.unlink()
+    if folder.is_dir() and not dry_run and not any(folder.iterdir()):
+        folder.rmdir()
+    return {"hooks": removed_hooks, "commands": removed_commands, "backups": backups, "dry_run": dry_run}
+
+
+def plan_lines(report: Dict, path: Path) -> List[str]:
+    """What ``--dry-run`` would do, spelled out."""
+    block = hookconfig.render(profile=report["profile"])["hooks"]
+    lines = []
+    for event in report["added"]:
+        lines.append("  would register %-13s %s" % (event, block[event][0]["hooks"][0]["command"]))
+    folder = path.parent / "commands"
+    new = [n for n in report["commands"]["written"] if not (folder / n).exists()]
+    changed = [n for n in report["commands"]["written"] if n not in new]
+    lines.append("  would write %d new and update %d command file(s); %d unchanged, %d yours (skipped)" % (
+        len(new), len(changed), len(COMMAND_FILES) - len(report["commands"]["written"]) - len(report["commands"]["skipped"]), len(report["commands"]["skipped"])))
+    return lines
+
+
 def format_report(report: Dict) -> str:
     verb = {"install": "installed", "repair": "repaired", "uninstall": "uninstalled"}[report["action"]]
     lines = ["kerno %s%s | %s | profile=%s" % (report["action"], " (dry-run: nothing written)" if report["dry_run"] else "", report["file"], report["profile"])]
@@ -294,14 +339,24 @@ def main(action: str, argv) -> int:
     parser.add_argument("--target", default=None, help="directory that contains (or will contain) .claude/ (default: cwd for project, home for user)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--clean", action="store_true", help="uninstall only: also settings.local.json and every Kerno command file")
     parser.add_argument("--migrate", action="store_true", help="install/repair only: first remove legacy hooks (ctx-slim, trim_output, rtk, session_memory.py) from the target file, with backup")
     ns = parser.parse_args(argv)
     platform_io.setup_utf8()
     try:
-        report = run(action, settings_path(ns.scope, ns.target), ns.profile, ns.dry_run, ns.migrate)
+        path = settings_path(ns.scope, ns.target)
+        if action == "uninstall" and ns.clean:
+            done = clean(path.parent.parent, ns.dry_run)
+            print(json.dumps(done, indent=2) if ns.json else "kerno uninstall --clean%s: %d hook(s), %d command file(s) removed%s" % (
+                " (dry-run: nothing written)" if ns.dry_run else "", done["hooks"], len(done["commands"]),
+                "\n  kept: " + ", ".join(done["backups"]) + " and your ~/.kerno data" if done["backups"] else "\n  kept: your ~/.kerno data"))
+            return 0
+        report = run(action, path, ns.profile, ns.dry_run, ns.migrate)
     except (InstallError, OSError) as exc:
         print("kerno %s: %s" % (action, exc), file=sys.stderr)
         return 1
     print(json.dumps(report, indent=2) if ns.json else format_report(report))
+    if ns.dry_run and not ns.json and action != "uninstall":
+        print("\n".join(plan_lines(report, path)))
     return 0
 

@@ -211,3 +211,14 @@ kanıtlı); `eye` yüzde kutuları yaklaşıktır ve kontrast ölçümü değild
 Uçtan uca: `map -> sym -> spec save -> run (fail) -> run (pass) -> verify --changed -> budget -> audit -> SessionStart -> doctor` gerçek CLI ve kancalarla,
 yalıtılmış `KERNO_HOME` ve kullanıcı klasöründe geçti (`tests/test_e2e_workflow_v100.py`). `audit` BuildKit kuralları ve `git push --tags/--all` onay kapısı
 aynı turda eklendi ve test edildi. `audit` bir özel depoda iki dalda salt-okunur koşuldu: düzeltme içermeyen dalda bulgu verdi, düzeltme dalında vermedi.
+
+## v1.1.0 (30 Kasım 2026)
+
+**Kanıt kapısı CANLI (`claude -p`, Haiku, Auto Mode, atılabilir depolar).** `standard`: `git commit` geçti; model kancanın `STALE_EVIDENCE` satırını kelimesi
+kelimesine aktardı. `strict`: commit engellendi (0 yeni commit), model gerekçeyi aktardı. Toplam ~0,011 USD.
+
+**Ölçümler (Windows 10).** `impact`: 89 dosyalı depoda ilk 644 ms / sonraki 36 ms; 1.921 dosyalı özel depoda ilk 16.058 ms / sonraki 544 ms (100 ms hedefi büyük
+depoda TUTMUYOR). `PreToolUse`: `git status` ~60 ms; `git commit` ~365-390 ms (kapı `git status` ve veritabanı okur).
+
+**İlk GitHub CI koşusu (v1.0.1) KIRMIZI çıktı:** 12 işin hepsi, üç testte (veritabanı ilk açılış kilidi, Windows yolu Linux'ta ters eğik çizgili, bayt kodu zaman
+damgası kaynaklı test titremesi). Üçü düzeltildi; düzeltme yerelde test edildi, CI'da henüz koşmadı.

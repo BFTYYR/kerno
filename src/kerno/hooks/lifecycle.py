@@ -48,7 +48,19 @@ def session_start(payload: dict) -> int:
         return 0
     sys.stdout.write(text)
     _telemetry("session_start", "inject", started, len(text))
+    _count_injection(owner, source, text)
     return 0
+
+
+def _count_injection(owner, source: str, text: str) -> bool:
+    if source == "resume":
+        return False
+    try:
+        from kerno.instincts import engine
+        shown = [r for r in engine.approved_rules(owner.repo_id) if "- " + r in text]
+        return bool(shown) and engine.count_injection(shown, owner.repo_id) > 0
+    except Exception:
+        return False
 
 
 def build_start_text(owner, source: str, cli: str) -> str:

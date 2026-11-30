@@ -38,9 +38,12 @@ def _dead(command: str) -> bool:
 
 def _other_version(command: str) -> str:
     for part in _QUOTED.findall(command):
-        if part.replace("\\", "/").endswith("bin/kerno_hook.py") and os.path.isfile(part):
+        unix = part.replace("\\", "/")
+        checkout, packaged = unix.endswith("bin/kerno_hook.py"), unix.endswith("kerno/hooks/entry.py")
+        if (checkout or packaged) and os.path.isfile(part):
             try:
-                with open(Path(part).parent.parent / "src" / "kerno" / "__init__.py", encoding="utf-8") as fh:
+                package = Path(part).parent.parent / "src" / "kerno" if checkout else Path(part).parent.parent
+                with open(package / "__init__.py", encoding="utf-8") as fh:
                     found = re.search(r'__version__\s*=\s*"([^"]+)"', fh.read())
             except OSError:
                 return ""

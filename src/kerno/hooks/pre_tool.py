@@ -16,7 +16,7 @@ from kerno.shield import guard
 def handle(payload: dict) -> int:
     verdict = guard.evaluate(str(payload.get("tool_name") or ""), payload.get("tool_input") or {}, config.profile(), config.disabled())
     if verdict is None:
-        return 0
+        return _evidence(payload)
     _telemetry("pre_tool", "redirect" if verdict.avoided else verdict.kind, verdict.avoided)
     if verdict.kind == "deny":
         if not verdict.avoided and "instinct_observer" not in config.disabled():      # a redirect is guidance, not a lesson about something dangerous
@@ -27,6 +27,55 @@ def handle(payload: dict) -> int:
     sys.stdout.write(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": verdict.reason}}))
     return 0
+
+
+_COMMIT_HINTS = ("commit", "gh pr")
+
+
+def _evidence(payload: dict) -> int:
+    """STALE_EVIDENCE: ``standard`` adds one line of context, ``strict`` blocks. The command is never rewritten."""
+    if payload.get("tool_name") != "Bash" or config.profile() == "minimal" or "evidence_gate" in config.disabled():
+        return 0
+    tool_input = payload.get("tool_input")
+    found = commit_gate(payload, str(tool_input.get("command") or "")) if isinstance(tool_input, dict) else None
+    if found is None:
+        return 0
+    reason, fix = found
+    if config.profile() == "strict":
+        _telemetry("pre_tool", "evidence_block")
+        sys.stderr.write("Kerno STALE_EVIDENCE: %s. Run `%s` and commit after it passes.\n" % (reason, fix))
+        return 2
+    _telemetry("pre_tool", "evidence_warn")
+    import json
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
+                     "[kerno] STALE_EVIDENCE: %s. Before saying this is done, run `%s`." % (reason, fix)}}))
+    return 0
+
+
+def commit_gate(payload: dict, command: str):
+    """(reason, command to run) when a commit / pull request is about to happen on unverified code, else None. Cheap unless the words appear."""
+    start = payload.get("cwd")
+    if not any(hint in command for hint in _COMMIT_HINTS) or not isinstance(start, str) or not start:
+        return None                       # without a working directory there is no repository to judge (Claude Code always sends one)
+    import os
+    import re
+    if os.environ.get("KERNO_ALLOW_UNVERIFIED") == "1":
+        return None
+    visible = re.sub(r"""(?s)"(?:\\.|[^"\\])*"|'[^']*'""", '""', command)
+    found = re.search(r"(?:^|[;&|(\n]\s*)(?:git(?:\.exe)?\s+(?:(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*commit(?![-\w])|gh\s+pr\s+create\b)", visible)
+    if not found:
+        return None
+    before = visible[:found.start() + 1]
+    if re.search(r'(?:kerno[\w.]*|"")\s+verify\b[^;|\n]*&&\s*$', before):
+        return None                       # `kerno verify ... && git commit`: the commit only happens if verification passes
+    cwd = start
+    chdir = re.search(r'git(?:\.exe)?\s+-C\s+(?:"([^"]+)"|(\S+))', command)
+    if chdir:
+        target = chdir.group(1) or chdir.group(2)
+        cwd = target if os.path.isabs(target) else os.path.join(cwd, target)
+    from kerno import evidence, hookconfig
+    reason = evidence.stale(cwd)
+    return (reason, "%s verify --changed" % hookconfig.cli_prefix()) if reason else None
 
 
 def _remember_block(payload: dict, reason: str) -> bool:

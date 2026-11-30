@@ -339,6 +339,8 @@ class VerifyTest(Env):
         self.assertIn("--id", tests.detail)
         with open(os.path.join(root, "tests", "test_demo.py"), "w") as fh:
             fh.write(GOOD_PROJECT["tests/test_demo.py"])
+        later = time.time() + 5                  # same size as the broken file: on a fast machine Python would otherwise run the stale .pyc
+        os.utime(os.path.join(root, "tests", "test_demo.py"), (later, later))
         green = pipeline.run(root)
         self.assertEqual(green["verdict"], "PASS")
         rules = engine.list_rules(project.resolve(root).repo_id)

@@ -318,7 +318,7 @@ class ConfigAndDoctorTest(LLMEnv):
         self.assertNotIn(FAKE_KEY, out)
 
     def test_nineteen_commands_and_a_core_that_never_imports_the_llm_package(self):
-        self.assertEqual(len(installer.COMMAND_FILES), 19)
+        self.assertEqual(len(installer.COMMAND_FILES), 20)
         for name in ("scout", "critique", "eye", "distill"):
             self.assertIn("kerno-%s.md" % name, installer.COMMAND_FILES)
         code = ("import sys, runpy; sys.path.insert(0, %r); import kerno.__main__, kerno.hooks.lifecycle, kerno.hooks.post_tool; "
