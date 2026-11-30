@@ -1,5 +1,5 @@
 ---
-description: Kerno brainstorm: pick a gear, explore with the map, ask at most 3 questions, save a spec
+description: Design before code, then save a spec
 argument-hint: "<what you want to build>"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

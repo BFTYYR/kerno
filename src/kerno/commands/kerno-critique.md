@@ -1,5 +1,5 @@
 ---
-description: Kerno critique: a second model reviews the diff in two stages (spec, then bugs and races)
+description: Second-model review of the diff
 argument-hint: "[--base REF] [--spec SLUG]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

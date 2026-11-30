@@ -1,5 +1,5 @@
 ---
-description: Kerno impact: who depends on a file or symbol, and which tests to run
+description: What a change would break
 argument-hint: "<file or symbol> [--depth 2]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

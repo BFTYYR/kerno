@@ -1,5 +1,5 @@
 ---
-description: Kerno plan: atomic 2-5 minute steps verified against the code, plus a 3-point Red-Team
+description: Atomic plan plus Red-Team
 argument-hint: "[spec slug or task]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

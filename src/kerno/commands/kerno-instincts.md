@@ -1,5 +1,5 @@
 ---
-description: List Kerno's candidate and approved rules for this repository, or approve/reject one
+description: List, approve or reject rules
 argument-hint: "[approve|reject|archive|promote ID]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

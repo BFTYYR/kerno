@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.0
+
+- **Wiring audit** (new `verify` phase): in a Kerno checkout no orphan module, unregistered or missing command/rule file, or CLI branch calling a missing function; `verify --wiring` requires changed modules of any Python repository to be imported somewhere.
+- **Hollow-code hunter** (new `verify` phase): swallowed errors, tests that check nothing, `NotImplementedError` stubs, silenced tests without a reason. Outside a Kerno checkout older untouched files only warn.
+- **`kerno install-git-hook`:** a git `pre-commit` running `verify --changed --affected-tests --wiring`, chaining an existing hook; it also covers commits made outside the agent.
+- **One entry path:** source installs register `src/kerno/hooks/entry.py` too (`bin/kerno_hook.py` stays as a wrapper). Reinstall to update.
+- **`install --migrate`** also cleans `settings.local.json`, names every line in `--dry-run`, and does not register Kerno in a project when the user settings already do.
+- **Fix (data loss in folding):** a compound command containing `ruff`, `pytest`, `git log`... was summarized with that one tool's rules, dropping the other commands' output. Compound commands now use the generic fold.
+- Shorter command descriptions (lower fixed cost per chat). Command contract tests. `docs/ARCHITECTURE.md`.
+
 ## v1.2.0
 
 - **External models: default deny per repository** (`kerno llm allow|deny|status`, migration 11). Refused before anything is built or sent (exit 4, `repo_denied`); local Ollama exempt; `eye` also checks the screenshot's repository; an agent running `llm allow` is stopped to ask the user.

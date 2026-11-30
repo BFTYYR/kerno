@@ -1,5 +1,5 @@
 ---
-description: Kerno budget: X-ray of the context every new chat pays before the first message
+description: What every new chat costs
 argument-hint: "[--target DIR] [--window 200000|1000000]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

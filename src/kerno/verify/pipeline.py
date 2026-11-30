@@ -1,4 +1,4 @@
-"""``kerno verify``: a 5-phase deterministic gate (no LLM, stdlib only, Windows/Linux/macOS).
+"""``kerno verify``: a deterministic gate: lint, types, tests, security, diff, plus the wiring and hollow-code phases (no LLM, stdlib only, Windows/Linux/macOS).
 
   1 lint        2 types        3 tests (through ``kerno run``)        4 security & hygiene (pure Python)        5 diff & blast radius
 
@@ -18,7 +18,7 @@ from typing import Dict, List, Optional
 
 from kerno import project
 
-PHASES = ("lint", "types", "tests", "security", "diff")
+PHASES = ("lint", "types", "tests", "security", "diff", "wiring", "hollow")
 TOOL_TIMEOUT = 180
 TEST_TIMEOUT = 900
 DETAIL_LINES = 6
@@ -299,6 +299,82 @@ def phase_diff(root: str, scope: str) -> Phase:
     return Phase("diff", "PASS", detail + "; all inside --scope")
 
 
+def _findings_phase(name: str, findings, clean: str) -> Phase:
+    fails = [f for f in findings if f.level == "FAIL"]
+    if not findings:
+        return Phase(name, "PASS", clean)
+    return Phase(name, "FAIL" if fails else "WARN", "%d fail, %d warn" % (len(fails), len(findings) - len(fails)), None, [f.as_dict() for f in findings[:40]])
+
+
+def phase_hollow(root: str, scope: str) -> Phase:
+    """Every file of a Kerno checkout must be clean. Elsewhere the gate is a ratchet: changed and new files FAIL, older untouched ones only WARN."""
+    from kerno.verify import hollow, wiring
+    files = hollow.all_python(root, scope)
+    if not files:
+        return skip("hollow", "no Python files")
+    findings = hollow.scan_files(root, files)
+    if findings and not wiring.is_kerno_checkout(root):
+        try:
+            changed = set(changed_set(root))
+        except VerifyError:
+            changed = set(files)
+        for item in findings:
+            if item.file not in changed:
+                item.level = "WARN"
+    return _findings_phase("hollow", findings, "no swallowed errors, fake tests, stubs or silenced tests")
+
+
+def phase_wiring(root: str, always: bool = False, files=None) -> Phase:
+    from kerno.verify import wiring
+    if wiring.is_kerno_checkout(root):
+        return _findings_phase("wiring", wiring.audit_kerno(root), "every module, command, rule and CLI branch is wired")
+    if files is None:
+        if not always:
+            return skip("wiring", "use --wiring to check that changed modules are imported somewhere")
+        try:
+            files = changed_set(root)
+        except VerifyError as exc:
+            return skip("wiring", str(exc))
+    if not files:
+        return skip("wiring", "no changed files")
+    return _findings_phase("wiring", wiring.audit_changed(root, files), "every changed module is imported somewhere")
+
+
+def phase_hollow_changed(root: str, files) -> Phase:
+    from kerno.verify import hollow
+    if not [f for f in files if f.endswith(".py")]:
+        return skip("hollow", "no changed Python files")
+    return _findings_phase("hollow", hollow.scan_files(root, files), "no swallowed errors, fake tests, stubs or silenced tests")
+
+
+def phase_affected_tests(root: str, files, timeout: float = TEST_TIMEOUT) -> Phase:
+    """Run only the test files that reach the changed files (and changed test files themselves)."""
+    wanted = _affected_tests(root, files)
+    wanted = [t for t in wanted if t.endswith(".py") and os.path.isfile(os.path.join(root, t))]
+    if not wanted:
+        return skip("tests", "no Python test reaches the changed files")
+    from kerno.runner import executor
+    if _have_module("pytest"):
+        command = [sys.executable, "-m", "pytest", "-q"] + wanted
+    else:
+        command = [sys.executable, "-m", "unittest"] + wanted
+    record = executor.run_recorded(command, None, timeout, cwd=root, prove=False)
+    detail = "%d affected test file(s), exit %s" % (len(wanted), record.code)
+    if record.code != 0:
+        detail += "\n" + "\n".join([ln.rstrip()[:160] for ln in record.summary.splitlines() if ln.strip()][-4:])
+        return Phase("tests", "FAIL", detail, record.duration_ms)
+    _covered(root, wanted)
+    return Phase("tests", "PASS", detail, record.duration_ms)
+
+
+def _covered(root: str, tests) -> bool:
+    try:
+        from kerno import evidence
+        return evidence.record_tests(root, "pytest " + " ".join(tests))
+    except Exception:
+        return False        # bookkeeping must never change a verdict
+
+
 class VerifyError(ValueError):
     """The requested verification cannot be performed (so it must not be reported as a PASS)."""
 
@@ -381,7 +457,7 @@ def phase_diff_changed(root: str, files: List[str], base: Optional[str]) -> Phas
     return Phase("diff", "WARN" if hygiene else "PASS", detail, None, hygiene)
 
 
-def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=()) -> Dict:
+def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=(), affected_tests: bool = False, wiring_check: bool = False) -> Dict:
     """Lint, security and diff on the changed files only: older debt in untouched files cannot fail the gate. Types and tests are not run."""
     started_at = time.time()
     files = changed_set(root, base, scope)
@@ -390,8 +466,10 @@ def run_changed(root: str, scope: str = ".", base: Optional[str] = None, skip=()
     def not_run(name):
         return lambda: Phase(name, "SKIP", "not run with --changed (use plain `kerno verify` for %s)" % name)
 
-    steps = (("lint", lambda: phase_lint_changed(root, kind, files)), ("types", not_run("types")), ("tests", not_run("tests")),
-             ("security", lambda: phase_security_changed(root, files)), ("diff", lambda: phase_diff_changed(root, files, base)))
+    tests_step = (lambda: phase_affected_tests(root, files)) if affected_tests else not_run("tests")
+    steps = (("lint", lambda: phase_lint_changed(root, kind, files)), ("types", not_run("types")), ("tests", tests_step),
+             ("security", lambda: phase_security_changed(root, files)), ("diff", lambda: phase_diff_changed(root, files, base)),
+             ("wiring", lambda: phase_wiring(root, wiring_check, files if wiring_check else None)), ("hollow", lambda: phase_hollow_changed(root, files)))
     phases = [_skipped(name) if name in skip else _timed(step) for name, step in steps]
     verdict = "FAIL" if any(p.status == "FAIL" for p in phases) else "PASS"
     affected = _affected_tests(root, files)
@@ -419,12 +497,13 @@ def _skipped(name: str) -> Phase:
     return Phase(name, "SKIP", "skipped on request (--skip %s)" % name)
 
 
-def run(root: str, scope: str = ".", test_timeout: float = TEST_TIMEOUT, skip=()) -> Dict:
+def run(root: str, scope: str = ".", test_timeout: float = TEST_TIMEOUT, skip=(), wiring_check: bool = False) -> Dict:
     """``skip``: phase names left out on request (always an explicit SKIP). ``--skip tests`` is how to verify a repository you must not execute anything in."""
     kind = detect_kind(root)
     started_at = time.time()
     steps = (("lint", lambda: phase_lint(root, kind, scope)), ("types", lambda: phase_types(root, kind, scope)),
-             ("tests", lambda: phase_tests(root, kind, test_timeout)), ("security", lambda: phase_security(root, scope)), ("diff", lambda: phase_diff(root, scope)))
+             ("tests", lambda: phase_tests(root, kind, test_timeout)), ("security", lambda: phase_security(root, scope)), ("diff", lambda: phase_diff(root, scope)),
+             ("wiring", lambda: phase_wiring(root, wiring_check)), ("hollow", lambda: phase_hollow(root, scope)))
     phases = [_skipped(name) if name in skip else _timed(step) for name, step in steps]
     failed = sum(1 for p in phases if p.status == "FAIL")
     verdict = "FAIL" if failed else "PASS"
@@ -444,7 +523,7 @@ def _record(root: str, phases, verdict: str, command: str, started_at: float, sc
                                     phase.detail.split("\n")[0][:120])
         if verdict == "FAIL":
             return evidence.record_red(root)
-        if scope in (".", "") and any(p.name != "diff" and p.status in ("PASS", "WARN") for p in phases):
+        if scope in (".", "") and any(p.name in ("lint", "types", "tests", "security") and p.status in ("PASS", "WARN") for p in phases):      # static hygiene alone proves nothing
             if any(p.name == "tests" and p.status == "PASS" for p in phases):
                 evidence.record_tests(root, "kerno verify")                    # the whole suite ran
             return evidence.record_green(root, command, started_at)
@@ -477,15 +556,17 @@ def main(argv: List[str]) -> int:
     import argparse
     from kerno import platform_io
     platform_io.setup_utf8()
-    parser = argparse.ArgumentParser(prog="kerno verify", description="5-phase deterministic verification gate")
+    parser = argparse.ArgumentParser(prog="kerno verify", description="deterministic verification gate")
     parser.add_argument("--scope", default=".", help="limit lint, types, security and the diff check to this path (relative to the project root)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--root", default=None, help="project root (default: the git work tree, else the current directory)")
     parser.add_argument("--test-timeout", type=float, default=TEST_TIMEOUT)
-    parser.add_argument("--skip", action="append", default=[], choices=["lint", "types", "tests", "security", "diff"],
+    parser.add_argument("--skip", action="append", default=[], choices=["lint", "types", "tests", "security", "diff", "wiring", "hollow"],
                         help="leave a phase out (shown as SKIP); e.g. --skip tests to inspect a repository without running anything in it")
     parser.add_argument("--changed", action="store_true", help="lint, security and diff on changed + untracked files only (types and tests are not run)")
     parser.add_argument("--base", default=None, help="also include files committed in <ref>..HEAD (implies --changed)")
+    parser.add_argument("--wiring", action="store_true", help="also require every changed module to be imported somewhere (automatic in a Kerno checkout)")
+    parser.add_argument("--affected-tests", action="store_true", help="with --changed: run the test files that reach the change")
     ns = parser.parse_args(argv)
     if ns.root:
         root = os.path.realpath(ns.root)
@@ -494,12 +575,12 @@ def main(argv: List[str]) -> int:
         root = owner.root if owner.in_git else os.path.realpath(os.getcwd())
     if ns.changed or ns.base:
         try:
-            result = run_changed(root, ns.scope, ns.base, tuple(ns.skip))
+            result = run_changed(root, ns.scope, ns.base, tuple(ns.skip), ns.affected_tests, ns.wiring)
         except VerifyError as exc:
             print("kerno verify: %s" % exc, file=sys.stderr)
             return 2
     else:
-        result = run(root, ns.scope, ns.test_timeout, tuple(ns.skip))
+        result = run(root, ns.scope, ns.test_timeout, tuple(ns.skip), ns.wiring)
     if ns.json:
         print(json.dumps({**result, "phases": [p.as_dict() for p in result["phases"]]}, indent=2, ensure_ascii=False))
     else:

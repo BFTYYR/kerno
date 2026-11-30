@@ -1,5 +1,5 @@
 ---
-description: Kerno health: hook errors, Net-ROI, dead weight and conflicting hooks
+description: Kerno health check
 argument-hint: "[--json]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

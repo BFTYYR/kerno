@@ -32,6 +32,8 @@ class DbTest(unittest.TestCase):
     def test_fts5_available_for_later_phases(self):
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE VIRTUAL TABLE t USING fts5(x)")        # phase 2 (run/search) depends on this
+        conn.execute("INSERT INTO t(x) VALUES ('needle in text')")
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM t WHERE t MATCH 'needle'").fetchone()[0], 1)
         conn.close()
 
     def test_8_processes_first_run_concurrently_no_locked_errors(self):

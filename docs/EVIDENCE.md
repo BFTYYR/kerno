@@ -4,7 +4,7 @@ What was measured, how, and what it does not show. Measurements: Windows 10, Pyt
 
 ## A/B: what the model has to read
 
-`python benchmarks/ab_harness.py` (offline, 0 USD, synthetic fixtures, tokens = bytes/4 on both sides).
+`python benchmarks/ab_harness.py` (offline, 0 USD, synthetic fixtures, tokens = bytes/4 on both sides). Version 1.3.0 (shorter command descriptions):
 
 | Scenario | Without Kerno (naive) | Without Kerno (careful) | With Kerno | refusals | answer found |
 |---|---:|---:|---:|---:|:---:|
@@ -13,8 +13,8 @@ What was measured, how, and what it does not show. Measurements: Windows 10, Pyt
 | find one value in a ~50 KB file | 13208 | 19 | 133 | 1 | yes |
 | **total** | **35200** | **778** | **1277** | | |
 
-Kerno's fixed cost per new chat: about 517 tokens (command descriptions).
-Net saving over the three tasks after that cost: **+33406 tokens against the naive way, -1016 against the careful way** (estimates, bytes/4).
+Kerno's fixed cost per new chat: about 263 tokens (command descriptions).
+Net saving over the three tasks after that cost: **+33660 tokens against the naive way, -762 against the careful way** (estimates, bytes/4).
 
 Careful baselines: debug a noisy ~80 KB failing test log: harness preview, then one search of the saved file; find a symbol and what a change would break: grep, then read only the matching functions; find one value in a ~50 KB file: plain grep for the name (a careful model needs no tool for this).
 
@@ -22,6 +22,12 @@ Careful baselines: debug a noisy ~80 KB failing test log: harness preview, then 
 (targeted grep, and Claude Code's own truncation of very large outputs), these three small tasks do **not** pay back Kerno's fixed cost. The case for Kerno
 therefore rests on (a) the times the careful path is not taken, (b) its guards, memory and evidence gate, and (c) long sessions where the fixed cost is
 amortised. None of (a)-(c) is quantified by this harness. A comparison with a live model (`--live-haiku`) exists but has **not** been run.
+
+## Provider prefix cache (`d28`, live, synthetic)
+
+Two `critique` calls with the same static system prompt in an isolated database: 256 and 128 prompt tokens reported as cached (58% and 29%), 0.00090 and
+0.00102 USD, 5.3 s and 5.8 s. The first call was already partly cached from earlier runs the same day, and the second reported *less*: the provider's cache
+is best effort and these prompts (about 440 tokens) are small. No claim of a steady saving is made.
 
 ## Latency on a repository with 1,921 source files
 

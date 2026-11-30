@@ -15,10 +15,9 @@ from typing import Dict, List, Optional
 COMMAND_HANDLER_KEYS = ("type", "if", "command", "args", "timeout", "statusMessage", "once", "async", "asyncRewake", "shell", "onFailure")
 MATCHER_GROUP_KEYS = ("matcher", "hooks")
 TOP_LEVEL_KEYS = ("hooks",)
-# A source checkout keeps its thin ``bin/kerno_hook.py`` (existing installations stay valid); an installed package uses the entry point inside it.
-_CHECKOUT_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_hook.py"
+# One entry path for a source checkout and for pip / pipx installs. ``bin/kerno_hook.py`` remains as a thin wrapper for older installations.
 PACKAGE_ENTRY = Path(__file__).resolve().parent / "hooks" / "entry.py"
-ENTRY = _CHECKOUT_ENTRY if _CHECKOUT_ENTRY.exists() else PACKAGE_ENTRY
+ENTRY = PACKAGE_ENTRY
 CLI_ENTRY = Path(__file__).resolve().parents[2] / "bin" / "kerno_cli.py"
 TOOL_MATCHER = "Bash|PowerShell|Read|Edit|Write|NotebookEdit"
 POST_MATCHER = "Bash|PowerShell|Read|Edit|Write|NotebookEdit|Grep|Glob"      # Bash: fold output; every listed tool: context-pressure nudge

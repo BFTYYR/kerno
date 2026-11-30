@@ -1,7 +1,7 @@
 """Live smoke test for the optional specialists (D24 critique, D25 scout, D26 eye, D27 distill). Costs a fraction of a cent.
 
 Needs a key the way Kerno normally finds it (process environment, KERNO_ENV_FILE or ~/.kerno/.env). Only synthetic content is sent: two throw-away
-repositories, one generated PNG and, for D27, an isolated temporary database seeded with made-up evidence. The key is never printed. Run:  python benchmarks/live_llm_smoke.py [d24 d25 d26 d27]
+repositories, one generated PNG and, for D27, an isolated temporary database seeded with made-up evidence. The key is never printed. Run:  python benchmarks/live_llm_smoke.py [d24 d25 d26 d27 d28]
 """
 
 import os
@@ -67,7 +67,7 @@ def main() -> int:
     except client.NotConfigured as exc:
         print("SKIP: %s" % exc)
         return 2
-    wanted = {a.lower() for a in sys.argv[1:]} or {"d24", "d25", "d26", "d27"}
+    wanted = {a.lower() for a in sys.argv[1:]} or {"d24", "d25", "d26", "d27", "d28"}
     lab = Path(tempfile.mkdtemp(prefix="kerno_live_"))
     codes = []
     try:
@@ -79,6 +79,8 @@ def main() -> int:
             eye(lab, codes)
         if "d27" in wanted:
             distill(lab, codes)
+        if "d28" in wanted:
+            prefix_cache(lab, codes)
     finally:
         shutil.rmtree(lab, ignore_errors=True)
     return 0 if not any(codes) else 1
@@ -138,6 +140,34 @@ def distill(lab, codes):
         print("  %s: %s" % ("PASS" if good else "FAIL", label))
     print("  instincts: %d (%d from distill); usage: %s" % (len(statuses), drafted, [(u[0], u[1], round(u[2], 5), round(u[3])) for u in usage]))
     codes.append(0 if all(checks.values()) else 1)
+
+
+def prefix_cache(lab, codes):
+    """Two small critiques with the same static system prompt in an isolated database: what does the provider report as cached the second time?"""
+    print("\n=== D28 prefix cache (isolated database)")
+    home = lab / "d28_home"
+    key_file = os.environ.get("KERNO_ENV_FILE") or str(Path(config.home_str()) / ".env")
+    env = dict(os.environ, KERNO_HOME=str(home), KERNO_ENV_FILE=key_file)
+    root = lab / "d28"
+    root.mkdir()
+    (root / "money.py").write_text("def split(total, people):\n    return [total // people] * people\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t.invalid", *args], cwd=root, check=True, capture_output=True, timeout=60)
+    subprocess.run([sys.executable, CLI, "llm", "allow", "--note", "synthetic"], cwd=root, env=env, check=True, capture_output=True, timeout=60)
+    for number, body in enumerate(("[total // people for _ in range(people)]", "[total // max(people, 1)] * people"), 1):
+        (root / "money.py").write_text("def split(total, people):\n    return %s\n" % body, encoding="utf-8")
+        done = subprocess.run([sys.executable, CLI, "critique"], cwd=root, env=env, capture_output=True, timeout=180)
+        print("call %d: exit %d | %s" % (number, done.returncode, done.stdout.decode("utf-8", errors="replace").strip().splitlines()[-1] if done.stdout else done.stderr.decode()[:200]))
+    conn = sqlite3.connect(str(home / "kerno.sqlite"))
+    try:
+        rows = conn.execute("SELECT status, prompt_cache_hit_tokens, prompt_cache_miss_tokens, completion_tokens, estimated_usd, duration_ms FROM llm_usage ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    for number, r in enumerate(rows, 1):
+        print("  llm_usage %d: status=%s cache_hit=%d cache_miss=%d out=%d usd=%.5f ms=%d" % (number, r[0], r[1], r[2], r[3], r[4], r[5]))
+    spent = sum(r[4] for r in rows)
+    print("  total estimated USD %.5f (limit 0.004); second call cache_hit_tokens=%s" % (spent, rows[1][1] if len(rows) > 1 else "n/a"))
+    codes.append(0 if len(rows) == 2 and all(r[0] == "ok" for r in rows) and spent < 0.004 else 1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 ---
-description: Compact map of this repository: files and their top-level classes and functions
+description: Map of this repository
 argument-hint: "[--scope DIR]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

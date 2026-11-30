@@ -55,7 +55,9 @@ class AtomicWriteTest(unittest.TestCase):
             self.assertTrue(os.path.exists(target))
 
     def test_setup_utf8_never_raises(self):
-        platform_io.setup_utf8()
+        failed = platform_io.setup_utf8()
+        self.assertIsInstance(failed, list)
+        self.assertTrue(set(failed) <= {"stdin", "stdout", "stderr"})
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 ---
-description: Kerno 5-phase verification scorecard for this project (lint, types, tests, security scan, diff)
+description: Run the verification gate
 argument-hint: "[--scope PATH] [--json]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

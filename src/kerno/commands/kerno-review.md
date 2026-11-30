@@ -1,5 +1,5 @@
 ---
-description: Kerno review: spec compliance, then hostile code, security and race review
+description: Spec check, then hostile review
 argument-hint: "[base ref or spec slug]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

@@ -11,6 +11,7 @@
   kerno demo                                                          four measurements on a temporary project (no key, no network)
   kerno llm allow|deny|status [--note ...]                            may THIS repository be sent to an external model? (default: no)
   kerno map --warm                                                    build the symbol and import caches once
+  kerno install-git-hook [--uninstall]                                git pre-commit: changed-files gate plus the affected tests
   kerno session save|load|list|delete <alias> [--note ...]            snapshot of branch, status, spec and note for parallel work
   kerno worktree-info [--json]                                        is this a work tree, whose, and is it safe to remove
   kerno instinct add|list|approve|reject|archive|promote|export   evidence-based rules (see: kerno instinct --help)
@@ -162,6 +163,9 @@ def main(argv=None) -> int:
     if cmd == "demo":
         from kerno import demo
         return demo.main(argv[1:])
+    if cmd == "install-git-hook":
+        from kerno import githook
+        return githook.main(argv[1:])
     if cmd == "llm":
         from kerno.llm import policy
         return policy.main(argv[1:])

@@ -78,7 +78,7 @@ class InstallerTest(Env):
             self.assertTrue(command.startswith('"'), command)                       # quoted full path, not a bare `python`
             exe = command.split('"')[1]
             self.assertTrue(os.path.isabs(exe) and os.path.exists(exe), exe)
-            self.assertIn("kerno_hook.py", command)
+            self.assertIn("src/kerno/hooks/entry.py", command)      # 1.3.0: one entry path everywhere
             self.assertEqual(hookconfig.validate({"hooks": {"PreToolUse": [{"hooks": [handler]}]}}), [])
 
     def test_repair_fixes_a_stale_path_a_missing_hook_and_an_unknown_key_without_touching_user_hooks(self):

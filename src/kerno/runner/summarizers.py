@@ -39,8 +39,17 @@ def bytes_of(text: str) -> int:
 
 
 # --------------------------------------------------------------------------- tür tespiti
+def is_compound(command: str) -> bool:
+    """Several commands (or a pipe) in one line: their outputs are mixed, so no single tool's summarizer may be applied. A leading ``cd x &&`` is fine."""
+    bare = re.sub(r"""(?s)"(?:\\.|[^"\\])*"|'[^']*'""", '""', command.strip())
+    bare = re.sub(r"^cd\s+\S+\s*(?:&&|;)\s*", "", bare)
+    return re.search(r"&&|\|\||;|\n|(?<![|>])\|(?!\|)", bare) is not None
+
+
 def detect_kind(text: str, command: str = "") -> str:
     cmd = (command or "").strip().lower()
+    if is_compound(cmd):
+        return "generic"                       # a ruff, pytest or git summarizer would silently drop everything the OTHER commands printed
     from kerno.runner import summarizers_ext as compressors_ext   # multi-language kinds
     ext = compressors_ext.detect(text[:4000] + text[-800:] if len(text) > 4800 else text, command)
     if ext:

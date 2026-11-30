@@ -1,5 +1,5 @@
 ---
-description: Kerno distill: draft short project rules from this repository's own evidence
+description: Draft rules from evidence
 argument-hint: "[--apply-candidates]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

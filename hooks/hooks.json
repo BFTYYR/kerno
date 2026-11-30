@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" session-start",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" session-start",
             "timeout": 5
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" pre-tool",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" pre-tool",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" post-tool",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" post-tool",
             "timeout": 10
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" pre-compact",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" pre-compact",
             "timeout": 10
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" session-end",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" session-end",
             "timeout": 1.5
           }
         ]
@@ -62,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/bin/kerno_hook.py\" user-prompt",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/src/kerno/hooks/entry.py\" user-prompt",
             "timeout": 5
           }
         ]

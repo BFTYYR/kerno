@@ -234,6 +234,31 @@ def _backup(path: Path) -> Optional[Path]:
     return candidate
 
 
+def migrate_local(path: Path, dry_run: bool) -> List[Dict]:
+    """``--migrate`` also looks at ``settings.local.json``: legacy hooks are removed there (backup first); nothing is added to that file."""
+    if not path.exists():
+        return []
+    settings, newline = load(path)
+    original = copy.deepcopy(settings)
+    removed = strip_legacy(settings)
+    if removed and settings != original and not dry_run:
+        _backup(path)
+        platform_io.atomic_write_bytes(path, _serialize(settings, newline))
+    return [dict(item, file=str(path)) for item in removed]
+
+
+def provided_by_user(path: Path) -> bool:
+    """True when a PROJECT file is being installed while the user's own settings already register Kerno: adding it again would run every hook twice."""
+    user = Path.home() / ".claude" / "settings.json"
+    if not user.is_file() or user.resolve() == path.resolve():
+        return False
+    try:
+        settings, _newline = load(user)
+    except InstallError:
+        return False
+    return bool(kerno_events(settings))
+
+
 def run(action: str, path: Path, profile: str = "standard", dry_run: bool = False, migrate: bool = False) -> Dict:
     """Perform ``install`` | ``repair`` | ``uninstall`` on ``path``. Returns a report dict; raises InstallError on a refusal."""
     original, newline = load(path)
@@ -241,14 +266,22 @@ def run(action: str, path: Path, profile: str = "standard", dry_run: bool = Fals
     migrated = strip_legacy(settings) if (migrate and action in ("install", "repair")) else []
     removed = strip_kerno(settings)
     added: List[str] = []
-    if action in ("install", "repair"):
+    skipped = action in ("install", "repair") and migrate and provided_by_user(path)
+    if action in ("install", "repair") and not skipped:
         added = add_kerno(settings, profile)
     changed = settings != original
-    commands = sync_commands(path.parent / "commands", action in ("install", "repair"), dry_run)
+    if skipped:
+        commands = {"written": [], "removed": [], "skipped": []}
+    else:
+        commands = sync_commands(path.parent / "commands", action in ("install", "repair"), dry_run)
     report = {"action": action, "file": str(path), "profile": profile, "removed": removed, "added": added, "changed": changed, "dry_run": dry_run,
-              "conflicts": detect_conflicts(settings), "backup": None, "written": False, "commands": commands, "migrated": migrated}
+              "conflicts": detect_conflicts(settings), "backup": None, "written": False, "commands": commands, "migrated": migrated, "migrate": migrate, "skipped": skipped}
+    if skipped:
+        report["note"] = "your user settings already register Kerno: only legacy hooks are migrated here (adding it again would run every hook twice)"
     if action == "uninstall" and removed == 0:
         report["note"] = "no Kerno hooks found; nothing to do"
+    if migrate and action in ("install", "repair"):
+        report["migrated"] = [dict(item, file=str(path)) for item in report["migrated"]] + migrate_local(path.with_name("settings.local.json"), dry_run)
     if changed and not dry_run:
         report["backup"] = str(_backup(path)) if path.exists() else None
         if action == "uninstall" and not settings:
@@ -293,6 +326,8 @@ def clean(base_dir: Path, dry_run: bool) -> Dict:
 def plan_lines(report: Dict, path: Path) -> List[str]:
     """What ``--dry-run`` would do, spelled out."""
     block = hookconfig.render(profile=report["profile"])["hooks"]
+    if report.get("skipped"):
+        return []                     # nothing of Kerno's would be added here
     lines = []
     for event in report["added"]:
         lines.append("  would register %-13s %s" % (event, block[event][0]["hooks"][0]["command"]))
@@ -315,8 +350,11 @@ def format_report(report: Dict) -> str:
         lines.append("  already up to date: no write" if report["action"] != "uninstall" else "  no change")
     elif report["written"]:
         lines.append("  %s; backup: %s" % (verb, report["backup"] or "(file did not exist)"))
+    if report.get("migrate") and not report.get("migrated"):
+        lines.append("  --migrate: no legacy hooks (ctx-slim, trim_output, rtk, session_memory.py) found in settings.json or settings.local.json")
     for item in report.get("migrated", []):
-        lines.append("  MIGRATED (%s): removed %s (%s) %s" % ("dry-run, not removed" if report["dry_run"] else "backup holds it", item["event"], item["token"], item["command"]))
+        lines.append("  MIGRATED (%s): %s %s (%s) %s  [%s]" % ("dry-run, not removed" if report["dry_run"] else "backup holds it", "would remove" if report["dry_run"] else "removed",
+                                                       item["event"], item["token"], item["command"], item.get("file", report["file"])))
     cmd = report["commands"]
     if cmd["written"] or cmd["removed"]:
         lines.append("  slash commands %s: %s" % ("written" if cmd["written"] else "removed", ", ".join("/" + n[:-3] for n in cmd["written"] or cmd["removed"])))

@@ -4,7 +4,7 @@ A zero-dependency (Python standard library only) hook engine for coding agents, 
 context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
 cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
 
-**Version 1.2.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+**Version 1.3.0.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
@@ -37,6 +37,12 @@ python bin/kerno_cli.py doctor
 
 The log in step 1 is synthetic and extremely repetitive; expect far smaller ratios on real output (see the benchmarks below).
 
+## Steel dome (1.3)
+
+- `kerno verify` also fails on **orphan code** (wiring) and on **hollow code**: swallowed errors, tests that check nothing, `NotImplementedError` stubs, silenced tests.
+- `kerno install-git-hook` makes a git `pre-commit` run lint, scan, wiring, hollow and the tests that reach the change, also for commits made outside the agent.
+- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 ## Safety and proof (1.2)
 
 - **External models are denied per repository until you allow them:** `kerno llm allow`. A local Ollama needs no permission. An agent that tries to run `llm allow` is stopped to ask you.
@@ -53,8 +59,8 @@ The log in step 1 is synthetic and extremely repetitive; expect far smaller rati
 | find one value in a ~50 KB file | 13208 | 19 | 133 | 1 | yes |
 | **total** | **35200** | **778** | **1277** | | |
 
-Kerno's fixed cost per new chat: about 517 tokens (command descriptions).
-Net saving over the three tasks after that cost: **+33406 tokens against the naive way, -1016 against the careful way** (estimates, bytes/4).
+Kerno's fixed cost per new chat: about 263 tokens (command descriptions).
+Net saving over the three tasks after that cost: **+33660 tokens against the naive way, -762 against the careful way** (estimates, bytes/4).
 
 Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
@@ -79,7 +85,7 @@ Details and latency: [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 | **`kerno worktree-info`** | Which work tree, which branch, how dirty, and whether it is safe to remove. |
 | **`kerno impact`** | Static blast radius and affected tests for a file or symbol (Python, JS/TS, Go, Rust). |
 | **Evidence gate** | No silent commit of code that changed after the last passing run (warn; block in `strict`). |
-| **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff. A missing tool is an explicit SKIP, never a silent PASS. |
+| **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff, wiring, hollow code. A missing tool is an explicit SKIP, never a silent PASS. |
 | **`kerno audit` / `kerno budget`** | Read-only security score of the agent configuration (never prints secret values); what every new chat costs before the first message. |
 | **`kerno doctor [--fix]`** | Hook errors, estimated Net-ROI, dead weight, conflicting hooks, LLM spend; `--fix` does four narrow repairs. |
 | **20 slash commands** | `/kerno-brainstorm`, `-plan`, `-tdd`, `-debug`, `-review`, `-ui-audit`, `-finish`, `-audit`, `-budget`, `-doctor`, `-verify`, `-instincts`, `-query`, `-map`, `-sym`, `-impact`, and optional `-scout`, `-critique`, `-eye`, `-distill`. Each is at most 55 lines and 2,200 bytes. |

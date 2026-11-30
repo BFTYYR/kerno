@@ -304,7 +304,7 @@ class VerifyTest(Env):
         good = self.kerno("verify", "--root", self.project_with(name="cli_pass"), "--json")
         self.assertEqual(good.returncode, 0, good.stdout[-400:])
         parsed = json.loads(good.stdout.decode("utf-8"))
-        self.assertEqual((parsed["verdict"], [p["phase"] for p in parsed["phases"]]), ("PASS", ["lint", "types", "tests", "security", "diff"]))
+        self.assertEqual((parsed["verdict"], [p["phase"] for p in parsed["phases"]]), ("PASS", ["lint", "types", "tests", "security", "diff", "wiring", "hollow"]))
 
     def test_safe_lookalikes_are_not_flagged(self):
         source = ("import ast, subprocess\nx = ast.literal_eval('1')\ntext = 'eval(1) and exec(2) and shell=True'\n"

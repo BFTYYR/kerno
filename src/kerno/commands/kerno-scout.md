@@ -1,5 +1,5 @@
 ---
-description: Kerno scout: a large-context model finds the file:line places that matter for a task
+description: Find where a task lives
 argument-hint: "\"<task>\" [--scope DIR]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

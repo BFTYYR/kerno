@@ -1,5 +1,5 @@
 ---
-description: Bring back exact lines from a compressed command output stored by Kerno
+description: Unfold hidden output
 argument-hint: "'<term>' [--id N] | --id N --lines A-B"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

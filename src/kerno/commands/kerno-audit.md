@@ -1,5 +1,5 @@
 ---
-description: Kerno audit: security score and fix list for this project's agent configuration
+description: Security score of the agent configuration
 argument-hint: "[--target DIR]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

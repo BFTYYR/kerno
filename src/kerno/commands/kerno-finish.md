@@ -1,5 +1,5 @@
 ---
-description: Kerno finish: fresh evidence gate, then merge, PR, keep or discard
+description: Verify, then merge, PR, keep or discard
 argument-hint: ""
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

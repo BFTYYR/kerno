@@ -1,5 +1,5 @@
 ---
-description: Kerno eye: a vision model looks for layout defects in up to 4 screenshots
+description: Check screenshots for layout defects
 argument-hint: "<png or folder> [--context \"<note>\"]"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

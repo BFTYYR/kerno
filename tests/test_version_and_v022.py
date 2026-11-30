@@ -30,7 +30,7 @@ class VersionConsistencyTest(unittest.TestCase):
         self.assertEqual(json.loads(read(".claude-plugin/plugin.json"))["version"], package)
         self.assertEqual(re.search(r"^## v(\S+)", read("CHANGELOG.md"), re.M).group(1), package)       # newest changelog heading
         self.assertIn("Version %s." % package, read("README.md"))
-        self.assertEqual(package, "1.2.0")
+        self.assertEqual(package, "1.3.0")
 
 
 class ConfigProtectionTest(unittest.TestCase):

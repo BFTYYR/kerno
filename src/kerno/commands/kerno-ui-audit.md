@@ -1,5 +1,5 @@
 ---
-description: Kerno UI audit: 3 viewports x 2 themes x empty and full, plus geometry and console gates
+description: 3 widths, 2 themes, empty and full
 argument-hint: "<url or screen>"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

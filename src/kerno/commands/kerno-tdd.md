@@ -1,5 +1,5 @@
 ---
-description: Kerno TDD: strict RED, GREEN, REFACTOR with fail-then-pass evidence
+description: Red, green, refactor
 argument-hint: "<behaviour to build>"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

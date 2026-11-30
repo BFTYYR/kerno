@@ -1,5 +1,5 @@
 ---
-description: Find where a function, class or method is defined (path, lines, signature, call sites)
+description: Where is a symbol defined
 argument-hint: "<name or words>"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->

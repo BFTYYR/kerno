@@ -1,5 +1,5 @@
 ---
-description: Kerno debug: 4-phase root-cause protocol, one fix, one regression test
+description: Root cause first, one fix
 argument-hint: "<symptom or failing command>"
 ---
 <!-- kerno-managed: installed by `kerno install`, removed by `kerno uninstall`; edit a copy under another name if you want to change it -->
