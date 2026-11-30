@@ -211,7 +211,7 @@ def _git_diff(lines: list[str]) -> list[str]:
     flush()
     if not files:   # ``--stat``/``--name-only``/``--numstat``: yama yok; satırları düşürmek veri kaybı olur
         return _generic(lines)
-    out.append(f"[{files} dosya, +{adds}/-{dels}]")
+    out.append(f"[{files} file(s), +{adds}/-{dels}]")
     return out
 
 
@@ -230,7 +230,7 @@ def _git_log(lines: list[str]) -> list[str]:
                 out.append(f"{sha} {ln.strip()[:120]}")
             sha = ""
     if total > 40:
-        out.append(f"[+{total - 40} commit daha]")
+        out.append(f"[+{total - 40} more commit(s)]")
     return out or _generic(lines)   # ``--oneline`` vb.: sessiz kesme yok
 
 

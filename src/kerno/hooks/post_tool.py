@@ -23,6 +23,48 @@ import time
 from kerno import config
 
 DEFAULT_MIN_CHARS = 2500
+CODE_READ_LIMIT = 30000          # about what Claude Code itself shows; a deliberate read below this reaches the model whole
+_READERS = ("cat", "sed", "head", "tail", "grep", "egrep", "rg", "awk", "nl", "type", "get-content", "select-string", "gc", "sls")
+_GIT_READERS = ("show", "diff", "blame", "grep")
+_NEUTRAL = ("cd", "echo", "printf", "wc", "sort", "uniq", "cut", "tr", "true", "set-location", "select-object")
+
+
+def _read_limit() -> int:
+    try:
+        value = int(os.environ.get("KERNO_CODE_READ_FOLD_BYTES", "0"))
+    except ValueError:
+        return CODE_READ_LIMIT
+    return value if value > 0 else CODE_READ_LIMIT
+
+
+def is_code_read(command: str) -> bool:
+    """True when every part of the command only reads or reshapes text and at least one part is a reader. A test run piped into ``tail`` is not
+    a code read (its first part runs something), and neither is reading a ``.log`` file. Quoted separators are not parsed: that errs towards folding."""
+    if ".log" in command.lower():
+        return False
+    text = command.replace("2>&1", " ")
+    for separator in ("&&", "||", ";", "\n"):
+        text = text.replace(separator, "|")
+    found = False
+    for part in text.split("|"):
+        words = part.split()
+        while words and "=" in words[0] and not words[0].startswith("-"):
+            words = words[1:]                                        # leading VAR=value
+        if not words:
+            continue
+        name = words[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if name == "git":
+            rest = words[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+            if not rest or rest[0] not in _GIT_READERS:
+                return False
+            found = True
+        elif name in _READERS:
+            found = True
+        elif name not in _NEUTRAL:
+            return False
+    return found
 PREVIEW_BUDGET = 1800                  # the harness shows ~2 KB of a persisted output; stay under it so the whole digest is visible
 MAX_FILE_BYTES = 20 * 1024 * 1024
 _SECRET_HINTS = ("sk-", "aiza", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "gsk_", "akia", "asia", "xox", "eyj", "private key", "bearer ",
@@ -90,6 +132,9 @@ def shrink(stdout: str, command: str, min_chars: int, cwd=None, persisted_path=N
     if _is_kerno_command(command) or (not big and not any(hint in low for hint in _SECRET_HINTS)):
         return None
     from kerno.runner import summarizers
+    if persisted_raw is None and len(raw) < _read_limit() and is_code_read(command):
+        clean = summarizers.redactor.redact(stdout)                   # secrets are still masked; not one line is dropped
+        return None if clean == stdout else "[kerno: secrets masked, nothing else changed]\n" + clean
     result = summarizers.compress(raw, command, frame=False, raw_hint="{UNFOLD}")
     if not result.compressed:
         return None

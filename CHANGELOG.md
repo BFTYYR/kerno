@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.4.2
+
+- **A deliberate read is never cut:** `cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`, `nl`, `git show/diff/blame/grep` output below 30,000 characters
+  reaches the model whole (secrets still masked; `KERNO_CODE_READ_FOLD_BYTES`). Before, anything over 2,500 characters was folded. Logs and test runs still fold.
+- User-facing lines are English. Every rule card is linked from a command, and the wiring check enforces it.
+- README: honest identity, install steps without a placeholder, plugin files marked experimental.
+- `ab_harness.py --dump-trace`: turn-by-turn trace of one task.
+
 ## v1.4.1
 
 - **Context meter:** the window now follows the model (`claude-*` ids Claude Code runs at 1M, `[1m]`, `CLAUDE_CODE_DISABLE_1M_CONTEXT`,

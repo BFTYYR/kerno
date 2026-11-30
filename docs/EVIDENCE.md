@@ -72,6 +72,13 @@ Raw runs (arm, turns, seconds, USD, input, cache read, cache write, output):
 | 3 | 4 | A | 4 | 10.6 | 0.00403 | 8 | 126270 | 12434 | 564 | PASS |
 | 3 | 4 | B | 7 | 24.2 | 0.00586 | 12 | 201133 | 14979 | 1711 | PASS |
 
+## Turn-by-turn trace of task 2 (1.4.2)
+
+`ab_harness.py --dump-trace`, one run per arm, 0.0185 USD. This pair came out the **opposite** way: without Kerno 17 turns, 17.3 s, 0.0102 USD (the model
+edited the files one `Edit` at a time); with Kerno 3 turns, 10.6 s, 0.0083 USD (one shell command). Kerno ran six hooks and added **0 bytes** to the
+context in every one. So no injected text explains the earlier +32%; the editing strategy the model happens to pick moves cost and time more than Kerno
+does. One run per arm cannot say whether Kerno influences that choice.
+
 ## Live A/B, first single run (1.4.0)
 
 `python benchmarks/ab_harness.py --live-haiku`: synthetic throw-away repositories, **one run per cell**, A = hooks disabled, B = Kerno `standard`.

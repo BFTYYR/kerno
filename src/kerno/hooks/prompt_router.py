@@ -18,14 +18,14 @@ LONG_PROMPT = 1200        # a pasted spec or log mentions every keyword: say not
 KINDS = (
     ("debug", 25, (("hata", "error", "exception", "traceback", "bug", "çalışmıyor", "calismiyor", "patlıyor", "bozuk", "fails", "failing", "crash"),
                    ("yine", "tekrar", "hâlâ", "hala", "sürekli", "neden", "bulamıyorum", "kök neden", "again", "still", "keeps", "why", "root cause", "intermittent", "randomly")),
-     "[kerno] Kök nedeni belirsiz hata: /kerno-debug ve değiştirmeden önce kerno impact önerilir."),
+     "[kerno] Unclear root cause: consider /kerno-debug, and kerno impact before changing code."),
     ("design", 60, (("mimari", "architecture", "yeni modül", "new module", "yeni sistem", "new system", "veritabanı şeması", "database schema", "baştan tasarla", "redesign", "refactor"),),
-     "[kerno] Derin tasarım görevi: kod yazmadan önce /kerno-brainstorm veya /kerno-plan önerilir."),
+     "[kerno] Design-heavy task: consider /kerno-brainstorm or /kerno-plan before writing code."),
     ("ui", 30, (("ekran", "sayfa", "arayüz", "arayuz", "screen", "page", "ui ", "responsive", "mobil"),
                 ("tüm", "bütün", "hepsi", "all ", "every", "denetle", "audit")),
-     "[kerno] Çok ekranlı arayüz denetimi: /kerno-ui-audit (3 genişlik, gündüz/gece, boş/dolu) önerilir."),
+     "[kerno] Many screens: consider /kerno-ui-audit (3 widths, light and dark, empty and full)."),
     ("finish", 12, (("commit at", "commitle", "pull request", "pr aç", "birleştir", "yayınla", "open a pr", "merge ", "release it", "ship it"),),
-     "[kerno] Kapanış: /kerno-finish önerilir (taze kanıt, sonra birleştir / PR / sakla / iptal)."),
+     "[kerno] Wrapping up: consider /kerno-finish (fresh evidence, then merge, PR, keep or discard)."),
 )
 
 

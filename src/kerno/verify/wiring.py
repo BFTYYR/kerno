@@ -106,6 +106,14 @@ def _audit_assets(source: str, trees) -> List[scanner.Finding]:
             found.append(scanner.Finding("FAIL", "src/kerno/%s/%s" % (folder, missing), 1, "missing-asset", "registered in %s but the file is missing" % variable))
         for extra in sorted(present - declared):
             found.append(scanner.Finding("FAIL", "src/kerno/%s/%s" % (folder, extra), 1, "unregistered-asset", "not registered in %s: it is never installed" % variable))
+    commands = os.path.join(source, "kerno", "commands")
+    bodies = ""
+    for name in sorted(os.listdir(commands)) if os.path.isdir(commands) else []:
+        with open(os.path.join(commands, name), encoding="utf-8", errors="replace") as handle:
+            bodies += handle.read()
+    for card in _literal_tuple(trees["kerno.rules"], "NAMES") if bodies and "kerno.rules" in trees else []:
+        if "rules show %s" % card not in bodies:
+            found.append(scanner.Finding("FAIL", "src/kerno/rules/%s.md" % card, 1, "dead-rule-card", "no slash command points to this card"))
     return found
 
 

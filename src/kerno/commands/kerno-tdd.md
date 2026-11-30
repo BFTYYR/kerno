@@ -23,3 +23,5 @@ Finish with fresh evidence:
 ```
 {{KERNO}} verify --changed
 ```
+
+Rule card: `{{KERNO}} rules show testing`

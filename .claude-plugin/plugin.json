@@ -1,5 +1,5 @@
 {
   "name": "kerno",
-  "version": "1.4.1",
-  "description": "Zero-dependency hook engine for coding agents: safety shield, output compression, session memory."
+  "version": "1.4.2",
+  "description": "Evidence and safety hooks for coding agents. Plugin loading is experimental: needs python on PATH; prefer the installer."
 }

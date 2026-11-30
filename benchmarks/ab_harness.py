@@ -267,14 +267,91 @@ def live_haiku(report_path: str = "", runs: int = 1) -> int:
     return 0
 
 
+def trace_summary(stream: str) -> dict:
+    """Turns of one ``claude -p --output-format stream-json --verbose --include-hook-events`` run: tools, tokens, and what hooks added."""
+    turns, hooks, result = [], [], {}
+    seen = {}
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        kind = event.get("type")
+        if kind == "assistant":
+            message = event.get("message") or {}
+            key = message.get("id") or len(turns)
+            if key not in seen:
+                usage = message.get("usage") or {}
+                seen[key] = len(turns)
+                turns.append({"tools": [], "text": 0, "input": usage.get("input_tokens", 0), "cache_read": usage.get("cache_read_input_tokens", 0),
+                              "cache_write": usage.get("cache_creation_input_tokens", 0), "output": usage.get("output_tokens", 0)})
+            turn = turns[seen[key]]
+            for block in message.get("content") or []:
+                if block.get("type") == "tool_use":
+                    arg = block.get("input") or {}
+                    turn["tools"].append("%s %s" % (block.get("name"), str(arg.get("command") or arg.get("file_path") or arg.get("pattern") or "")[-70:]))
+                elif block.get("type") == "text":
+                    turn["text"] += len(block.get("text") or "")
+        elif kind == "system" and str(event.get("subtype", "")).startswith("hook_response"):
+            added = str(event.get("output") or event.get("stdout") or "")
+            hooks.append({"after_turn": len(turns), "event": event.get("hook_event"), "bytes": len(added), "head": added[:200], "exit": event.get("exit_code")})
+        elif kind == "result":
+            result = {"turns": event.get("num_turns"), "usd": event.get("total_cost_usd"), "ms": event.get("duration_ms"), "api_ms": event.get("duration_api_ms")}
+    return {"turns": turns, "hooks": hooks, "result": result}
+
+
+def dump_trace(path: str, task: int = 2, cap: float = 0.05) -> int:
+    """One run without and one with Kerno of a single task, turn by turn. Spends money; never run by tests."""
+    base = Path(os.path.realpath(tempfile.mkdtemp(prefix="kerno_trace_")))
+    lab = Lab(base)
+    name, files, prompt, check = _tasks()[task - 1]
+    out, spent = {"task": name}, 0.0
+    try:
+        for arm in ("without", "with"):
+            if cap - spent < RUN_RESERVE_USD:
+                print("cap reached")
+                break
+            root = lab.repo(arm, dict(files, **{".gitignore": ".claude/\n__pycache__/\n"}))
+            environ = dict(os.environ, KERNO_HOME=str(base / ("home_" + arm)))
+            if arm == "with":
+                subprocess.run([sys.executable, CLI, "install", "--scope", "project", "--target", str(root)], cwd=root, env=environ, check=True, capture_output=True, timeout=120)
+            else:
+                environ["KERNO_DISABLED"] = "1"
+            done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto", "--setting-sources", "project", "--output-format", "stream-json",
+                                   "--verbose", "--include-hook-events", "--max-turns", "30", "--max-budget-usd", "%.3f" % (cap - spent)],
+                                  cwd=root, env=environ, capture_output=True, timeout=420, stdin=subprocess.DEVNULL)
+            out[arm] = trace_summary(done.stdout.decode("utf-8", errors="replace"))
+            spent += float(out[arm]["result"].get("usd") or 0.0)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    out["usd"] = spent
+    Path(path).write_text(json.dumps(out, indent=1), encoding="utf-8")
+    for arm in ("without", "with"):
+        data = out.get(arm) or {"turns": [], "hooks": [], "result": {}}
+        print("== %s %s" % (arm, data["result"]))
+        for number, turn in enumerate(data["turns"], 1):
+            print("  turn %-2d out=%-5d cw=%-6d cr=%-7d %s" % (number, turn["output"], turn["cache_write"], turn["cache_read"], " | ".join(turn["tools"])[:150]))
+        added = {}
+        for hook in data["hooks"]:
+            entry = added.setdefault(hook["event"], [0, 0])
+            entry[0] += 1
+            entry[1] += hook["bytes"]
+        print("  hooks (runs, bytes):", added)
+    print("spent $%.4f" % spent)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", default="")
     parser.add_argument("--markdown", default="")
     parser.add_argument("--live-haiku", action="store_true", help="spend real money on a with/without comparison")
     parser.add_argument("--runs", type=int, default=1, help="repetitions of every live cell")
+    parser.add_argument("--dump-trace", default="", help="turn-by-turn trace of task 2, without and with Kerno, written to this file (costs money)")
     ns = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    if ns.dump_trace:
+        return dump_trace(ns.dump_trace)
     if ns.live_haiku:
         return live_haiku(ns.json, max(1, ns.runs))
     report = measure()

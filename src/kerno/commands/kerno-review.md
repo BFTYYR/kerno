@@ -20,3 +20,5 @@ End with fresh evidence and a verdict (ship / fix first):
 ```
 
 Optional second opinion: if LLM specialists are configured, also run `{{KERNO}} critique` and verify each of its findings.
+
+Rule card: `{{KERNO}} rules show hygiene`

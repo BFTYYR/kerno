@@ -79,6 +79,11 @@ A changed code or config file that none of them links to a test is `UNMAPPED_CHA
 
 Affected test files run one process each, up to four at once, each with its own `TMP` and `KERNO_HOME` (`KERNO_VERIFY_WORKERS=1` for one).
 
+## Output folding (1.4.2)
+
+Folding is for noise: test, build, install and long log output over 2,500 characters. A command that only reads text (`cat`, `sed`, `grep`, `git diff`, ...,
+without running anything else, not on a `.log` file) is passed through whole below 30,000 characters, because the model asked for exactly that text.
+
 ## Context meter and read guard (1.4.1)
 
 The nudge reads the last `usage` from the tail of the transcript. Window, first match wins: `KERNO_CONTEXT_WINDOW`; `CLAUDE_CODE_DISABLE_1M_CONTEXT`

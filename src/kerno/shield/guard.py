@@ -179,7 +179,7 @@ def check_read_size(path, tool_input):
 _CONFIG_NAMES = ("ruff.toml", ".ruff.toml", "tsconfig.json", ".pre-commit-config.yaml", ".flake8", "mypy.ini", "pyproject.toml")
 _CONFIG_PREFIXES = (".eslintrc", "eslint.config.")
 _PYPROJECT_TABLES = ("[tool.ruff", "[tool.mypy", "[tool.pytest")
-CONFIG_REASON = "Linter/kapı ayarı değişikliği algılandı; kuralı gevşetmek yerine kaynak kodu düzeltmeyi tercih et (devam etmek için onay ver)."
+CONFIG_REASON = "Linter or gate config change: prefer fixing the source over loosening the rule (approve to continue)."
 
 
 def _pyproject_has_gates(path, tool_input):

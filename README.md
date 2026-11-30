@@ -1,17 +1,18 @@
 # Kerno
 
-A zero-dependency (Python standard library only) hook engine for coding agents, built for Claude Code first. It keeps long command output out of the model's
-context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
-cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
+**A deterministic evidence, safety and Windows-first reliability layer for Claude Code.** Hooks that ask for proof before a commit, stop dangerous
+commands, keep session memory and fold noisy logs. Python standard library only: no Node, no packages, no symlinks.
 
-**Version 1.4.1.** MIT. Read [Limitations](#limitations) before you rely on it.
+It is **not** a proven token saver: in repeated live runs it cost 4% more and took 37% longer (see below).
+
+**Version 1.4.2.** MIT. Read [Limitations](#limitations) before you rely on it.
 
 ## 30-second install
 
 Needs Python 3.10+ and git. No pip packages, no Node.
 
 ```
-git clone <repository-url> kerno
+# clone this repository (green Code button above), then:
 cd kerno
 python bin/kerno_cli.py install --scope user --dry-run     # shows what would change, writes nothing
 python bin/kerno_cli.py install --scope user               # backs up ~/.claude/settings.json, adds hooks and 20 slash commands
@@ -103,7 +104,7 @@ From each project's own README, read on 2026-11-30. Nothing here was benchmarked
 | Focus | Small local hook engine plus a short workflow | Development methodology as composable skills | Large harness toolkit | Keeping tool output out of context |
 | Runtime | Python 3.10+ standard library | none stated in the README | Node.js 18+ (some features need Bash or Python) | Node 24.15+ (Git Bash on Windows) |
 | Agents supported | Claude Code (others untested) | 16 listed | several, support level varies | 11 listed |
-| Workflow breadth | 19 commands | more mature skill set, subagent workflows | far larger (the README lists 328 skills, 72 agents) | not its focus |
+| Workflow breadth | 20 commands | more mature skill set, subagent workflows | far larger (the README lists 328 skills, 72 agents) | not its focus |
 | Output handling | folds after the command ran; SQLite FTS5 | none stated | context budget tools | sandboxed execution + FTS5 index, MCP tools |
 | Security scan | `kerno audit` (pattern based) | none stated | AgentShield | not stated as a feature |
 | Learned rules | evidence only, human approval | not stated | instincts and skills | not stated |
@@ -177,7 +178,8 @@ capsules are keyed by worktree and branch.
 ## Limitations
 
 - Live behaviour was verified on Claude Code 2.1.318, headless, Windows 10, mostly with Haiku. Hook contracts can change between versions.
-- Linux and macOS are exercised only by the CI matrix defined in `.github/workflows/ci.yml`, which has not run yet at the time of this release.
+- Linux and macOS are exercised only by CI (see the Actions tab); no live agent session has been run there. The v1.4.0 run failed on macOS because
+  of a test that assumed four CPUs.
 - A command that exits non-zero fires `PostToolUseFailure`, which cannot replace output: use `kerno run` for failing test runs.
 - Every hook starts a Python process (about 40 ms on the test machine before Kerno does anything).
 - Shield, redactor and audit are pattern based: they catch accidents, not adversaries. A clean audit score is not a security guarantee.
@@ -191,6 +193,7 @@ capsules are keyed by worktree and branch.
 - The evidence gate adds ~0.15 s to `git commit` commands on a 1,900-file repository.
 - The `.dockerignore` check infers the build context from `COPY` lines; it cannot see `docker build` flags or compose files.
 - LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
-- Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.
+- The plugin files (`hooks/hooks.json`, `.claude-plugin/`) are **experimental and unverified**: they need `python` (3.10+) on `PATH`, which stock macOS and
+  many Linux systems do not have, and they do not expose the slash commands. Use the installer.
 
 Tests: `python -m unittest discover -s tests` (a few minutes). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md).

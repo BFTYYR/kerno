@@ -10,3 +10,5 @@ Run exactly this one command with the Bash tool. It is read-only and never print
 ```
 
 Then, in the user's language: the score, and the fixes in order CRITICAL, HIGH, WARN (one line each). Do not open the reported secret files and do not change anything unless asked.
+
+Rule card: `{{KERNO}} rules show security`
