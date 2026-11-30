@@ -1,0 +1,138 @@
+# Kerno
+
+A zero-dependency (Python standard library only) hook engine for coding agents, built for Claude Code first. It keeps long command output out of the model's
+context, blocks a few dangerous actions, remembers what a repository taught you, gives you a small disciplined workflow, and measures whether it is worth its
+cost. Windows is the design target (including the Claude desktop app); macOS and Linux are supported.
+
+**Version 1.0.0.** MIT. Read [Limitations](#limitations) before you rely on it.
+
+## 30-second install
+
+Needs Python 3.10+ and git. No pip packages, no Node.
+
+```
+git clone <repository-url> kerno
+cd kerno
+python bin/kerno_cli.py install --scope user --dry-run     # shows what would change, writes nothing
+python bin/kerno_cli.py install --scope user               # backs up ~/.claude/settings.json, adds hooks and 19 slash commands
+python bin/kerno_cli.py doctor
+```
+
+- **Windows 10/11, terminal or Claude Desktop (Code tab):** the same commands in PowerShell. The desktop app does not inherit your shell `PATH`, so Kerno writes
+  the full interpreter path into the hooks and commands. Open a new chat afterwards and type `/kerno-doctor`.
+- **macOS / Linux:** use `python3` if `python` is not Python 3.10+.
+- **One project only:** `install --scope project --target <dir>`. **Remove:** `uninstall --scope user` (only Kerno's own entries).
+- Keep the cloned folder: the hooks run from it.
+
+`pip install .` also provides a `kerno` command. Profiles: `--profile minimal` (shield only), `standard` (default), `strict`.
+
+## What it does
+
+| Piece | What you get |
+|---|---|
+| **Shield** (`PreToolUse`) | Blocks root/home wipes, force-push to main, volume destruction and reading secret files; asks before `git reset --hard` / `DROP TABLE` and before editing linter or gate configs; refuses a blind `Read` of files over 40 KB. Never rewrites a command. |
+| **Fold / unfold** (`PostToolUse`, `kerno query`) | Long `Bash` output is replaced after it ran: secrets masked, exit code and critical lines kept; the header names the command that brings hidden lines back (SQLite FTS5). |
+| **`kerno run -- <cmd>`** | Folds inside the command and keeps the real exit code, including for failing commands. |
+| **Memory** | Short per-worktree capsules, a snapshot restored after compaction, searchable session events, notes, a calm context-pressure nudge. `/clear` gets nothing. |
+| **Symbols** (`kerno map`, `kerno sym`) | A repository map (<= 3,500 characters) and "where is this defined". Never executes code. |
+| **Instincts** | A rule becomes a candidate only on evidence (fail, then pass). Nothing reaches the model until you approve it. |
+| **Spec capsules** (`kerno spec`) | The agreed goal survives compaction and new chats as one block (<= 450 characters). |
+| **Gates** (`kerno verify`, `--changed`) | Lint, types, tests, source scan, diff. A missing tool is an explicit SKIP, never a silent PASS. |
+| **`kerno audit` / `kerno budget`** | Read-only security score of the agent configuration (never prints secret values); what every new chat costs before the first message. |
+| **`kerno doctor [--fix]`** | Hook errors, estimated Net-ROI, dead weight, conflicting hooks, LLM spend; `--fix` does four narrow repairs. |
+| **19 slash commands** | `/kerno-brainstorm`, `-plan`, `-tdd`, `-debug`, `-review`, `-ui-audit`, `-finish`, `-audit`, `-budget`, `-doctor`, `-verify`, `-instincts`, `-query`, `-map`, `-sym`, and optional `-scout`, `-critique`, `-eye`, `-distill`. Each is at most 55 lines and 2,200 bytes. |
+
+## How it compares
+
+From each project's own README, read on 2026-11-30. Nothing here was benchmarked head to head, and these projects change quickly: check them.
+
+| | Kerno | [Superpowers](https://github.com/obra/superpowers) | [ECC](https://github.com/affaan-m/ECC) | [Context Mode](https://github.com/mksglu/context-mode) |
+|---|---|---|---|---|
+| Focus | Small local hook engine plus a short workflow | Development methodology as composable skills | Large harness toolkit | Keeping tool output out of context |
+| Runtime | Python 3.10+ standard library | none stated in the README | Node.js 18+ (some features need Bash or Python) | Node 24.15+ (Git Bash on Windows) |
+| Agents supported | Claude Code (others untested) | 16 listed | several, support level varies | 11 listed |
+| Workflow breadth | 19 commands | more mature skill set, subagent workflows | far larger (the README lists 328 skills, 72 agents) | not its focus |
+| Output handling | folds after the command ran; SQLite FTS5 | none stated | context budget tools | sandboxed execution + FTS5 index, MCP tools |
+| Security scan | `kerno audit` (pattern based) | none stated | AgentShield | not stated as a feature |
+| Learned rules | evidence only, human approval | not stated | instincts and skills | not stated |
+| License | MIT | MIT | MIT | Elastic License 2.0 |
+
+If you want the richest workflow library, use Superpowers or ECC. If you want the most aggressive context sandboxing across many agents, look at Context Mode.
+Kerno is for people who want something small enough to read in an evening, with no Node and no packages.
+
+## Measured results
+
+`python benchmarks/run_bench.py`, 10 runs per row, one fresh process per call, on Windows 10, Python 3.12.7, 8 CPUs (2026-11-30). Full file:
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Timings vary with machine load; an earlier run on the same machine was 20-40% faster for the heavier hooks.
+
+| Hook | median ms | p95 ms |
+|---|---:|---:|
+| bare `python -I -S -c pass` (the floor) | 44.1 | 51.0 |
+| PreToolUse, allowed command | 65.0 | 95.1 |
+| PreToolUse, blocked command | 233.3 | 304.7 |
+| PostToolUse, small output (no-op) | 62.2 | 76.2 |
+| PostToolUse, fold of ~13 KB | 312.9 | 337.4 |
+| SessionStart | 308.6 | 458.4 |
+| SessionEnd | 462.0 | 890.8 |
+
+| Output (synthetic, seeded) | raw bytes | model sees | saved | secrets leaked |
+|---|---:|---:|---:|---:|
+| pytest dump (4 failures) | 13435 | 4780 | 64.4% | 0 |
+| git log --stat (260 commits) | 117629 | 2342 | 98.0% | 0 |
+| build log (900 modules, 1 error) | 56177 | 4543 | 91.9% | 0 |
+| deploy log with 4 secrets | 20834 | 3580 | 82.8% | 0 |
+
+Behaviour with a live agent (blocking, folding, memory, symbols) was checked with `claude -p` and is recorded in [`docs/KANITLAR.md`](docs/KANITLAR.md)
+(written in Turkish).
+
+## Optional LLM specialists
+
+The core is offline and free. To enable these, copy `.env.example` to `~/.kerno/.env`, set `KERNO_LLM_PROVIDER=deepseek` and `DEEPSEEK_API_KEY`
+(`openai`, `openrouter` and `ollama` are accepted but have not been tried live).
+
+```
+kerno scout "where is ownership of an order checked?"      # file:line dossier, <= 3,000 characters
+kerno critique --base HEAD                                  # two-stage review against the saved spec
+kerno eye screenshots/                                      # layout defects in up to 4 screenshots
+kerno distill --apply-candidates                            # rule drafts from your own evidence, candidates only
+```
+
+Live runs with `deepseek-flash` on tiny synthetic inputs (your inputs will be larger and cost more):
+
+| Specialist | What happened | time | estimated USD |
+|---|---|---:|---:|
+| `scout` | found the missing ownership check, correct file and line (10-file toy repo) | 2.7 s | 0.0004 |
+| `critique` | found both planted bugs in both stages | 4.9-8.3 s | 0.0011-0.0015 |
+| `eye` | found the black logo box, misaligned buttons, clipped bar; flagged a faint strip | 3.5 s | 0.0007 |
+| `distill` | three rules from three made-up fail/pass records, all kept as candidates | 1.5 s | 0.0003 |
+
+- One request and one JSON answer; only `scout` may retry once when the answer is unusable. No loops, no file edits.
+- Daily and monthly caps (`KERNO_LLM_DAILY_CAP_USD=0.08`, `KERNO_LLM_MONTHLY_CAP_USD=2.50`) are checked before every request. Costs are estimates; your provider's bill is authoritative.
+- Privacy: see [`SECURITY.md`](SECURITY.md). **Screenshots cannot be redacted.**
+
+## Architecture
+
+```
+ Claude Code (terminal or desktop app) --hook event, JSON on stdin-->  python -I -S bin/kerno_hook.py <event>   (fail-open + hook_errors.log)
+     pre-tool   -> shield: allow | ask | deny          post-tool -> summarizers -> folded output (+ raw, redacted, in SQLite FTS5)
+     session-*  -> capsules per work tree, approved rules and the active spec per repository
+ <KERNO_HOME>/kerno.sqlite (WAL, versioned migrations)          kerno <command> = the same code from a terminal or a slash command
+```
+
+Approved rules, specs and stored runs are keyed by repository, so a new desktop chat in a fresh `.claude/worktrees/<random>` folder still has them. Session
+capsules are keyed by worktree and branch.
+
+## Limitations
+
+- Live behaviour was verified on Claude Code 2.1.318, headless, Windows 10, mostly with Haiku. Hook contracts can change between versions.
+- Linux and macOS are exercised only by the CI matrix defined in `.github/workflows/ci.yml`, which has not run yet at the time of this release.
+- A command that exits non-zero fires `PostToolUseFailure`, which cannot replace output: use `kerno run` for failing test runs.
+- Every hook starts a Python process (about 40 ms on the test machine before Kerno does anything).
+- Shield, redactor and audit are pattern based: they catch accidents, not adversaries. A clean audit score is not a security guarantee.
+- Token figures are bytes divided by 4, an estimate. `doctor` only knows what Kerno recorded on this machine.
+- The slash commands are instructions to the model, not enforcement: `/kerno-plan` asks it not to edit, nothing locks the files.
+- `verify --changed` runs no types and no tests.
+- LLM answers are claims to verify. `scout` once returned invalid JSON in live testing (hence the retry). `eye` does not measure contrast or pixels; use DOM tools.
+- Plugin loading (`hooks/hooks.json`) is shipped but not verified; the settings-file installer is the supported route.
+
+Tests: `python -m unittest discover -s tests` (a few minutes). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md).

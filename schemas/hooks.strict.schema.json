@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kerno strict Claude Code hooks block (command handlers only)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hooks"],
+  "properties": {
+    "hooks": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hooks"],
+          "properties": {
+            "matcher": { "type": "string" },
+            "hooks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "command"],
+                "properties": {
+                  "type": { "const": "command" },
+                  "if": { "type": "string" },
+                  "command": { "type": "string", "minLength": 1 },
+                  "args": { "type": "array", "items": { "type": "string" } },
+                  "timeout": { "type": "number" },
+                  "statusMessage": { "type": "string" },
+                  "once": { "type": "boolean" },
+                  "async": { "type": "boolean" },
+                  "asyncRewake": { "type": "boolean" },
+                  "shell": { "enum": ["bash", "powershell"] },
+                  "onFailure": { "enum": ["continue", "block"] }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "machine": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "python": "3.12.7",
+    "implementation": "CPython",
+    "cpu_count": 8,
+    "date_utc": "2026-11-30 02:36:00Z"
+  },
+  "runs": 10,
+  "latency": [
+    {
+      "name": "python -I -S -c pass (bare interpreter, the floor)",
+      "median_ms": 44.1,
+      "p95_ms": 51.0,
+      "min_ms": 41.6,
+      "runs": 10
+    },
+    {
+      "name": "PreToolUse, allowed command",
+      "median_ms": 65.0,
+      "p95_ms": 95.1,
+      "min_ms": 61.8,
+      "runs": 10
+    },
+    {
+      "name": "PreToolUse, blocked command",
+      "median_ms": 233.3,
+      "p95_ms": 304.7,
+      "min_ms": 216.7,
+      "runs": 10
+    },
+    {
+      "name": "PostToolUse, small output (no-op)",
+      "median_ms": 62.2,
+      "p95_ms": 76.2,
+      "min_ms": 60.4,
+      "runs": 10
+    },
+    {
+      "name": "PostToolUse, pytest dump (fold, ~13 KB)",
+      "median_ms": 312.9,
+      "p95_ms": 337.4,
+      "min_ms": 304.4,
+      "runs": 10
+    },
+    {
+      "name": "SessionStart",
+      "median_ms": 308.6,
+      "p95_ms": 458.4,
+      "min_ms": 284.7,
+      "runs": 10
+    },
+    {
+      "name": "SessionEnd",
+      "median_ms": 462.0,
+      "p95_ms": 890.8,
+      "min_ms": 368.6,
+      "runs": 10
+    }
+  ],
+  "compression": [
+    {
+      "name": "pytest dump (4 failures)",
+      "raw_bytes": 13435,
+      "seen_bytes": 4780,
+      "saved_pct": 64.4,
+      "unfold_ms": 284.5,
+      "unfold_ok": true,
+      "secret_leaks": 0,
+      "run_id": 11
+    },
+    {
+      "name": "git log --stat (260 commits)",
+      "raw_bytes": 117629,
+      "seen_bytes": 2342,
+      "saved_pct": 98.0,
+      "unfold_ms": 285.4,
+      "unfold_ok": true,
+      "secret_leaks": 0,
+      "run_id": 12
+    },
+    {
+      "name": "build log (900 modules, 1 error)",
+      "raw_bytes": 56177,
+      "seen_bytes": 4543,
+      "saved_pct": 91.9,
+      "unfold_ms": 285.3,
+      "unfold_ok": true,
+      "secret_leaks": 0,
+      "run_id": 13
+    },
+    {
+      "name": "deploy log with 4 secrets",
+      "raw_bytes": 20834,
+      "seen_bytes": 3580,
+      "saved_pct": 82.8,
+      "unfold_ms": 332.8,
+      "unfold_ok": true,
+      "secret_leaks": 0,
+      "run_id": 14
+    }
+  ],
+  "symbols": {
+    "files": 150,
+    "symbols": 1800,
+    "map_first_scan_ms": 2213.4,
+    "map_incremental_median_ms": 328.4,
+    "map_one_file_changed_ms": 327.6,
+    "map_chars": 3496,
+    "sym_ms": 393.8,
+    "sym_chars": 133,
+    "defining_file_bytes": 1109,
+    "sym_found": true,
+    "sym_saving_pct_vs_reading_the_file": 88.0
+  }
+}

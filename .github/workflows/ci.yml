@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (Kerno has no runtime dependencies; ruff is a dev tool)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . ruff
+      - name: Lint
+        run: ruff check .
+      - name: Hook schema is valid
+        run: python -m kerno print-hooks
+      - name: Unit tests (includes the schema and privacy tests)
+        run: python -m unittest discover -s tests
+      - name: Kerno verifies itself
+        run: python -m kerno verify

@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.kerno/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+hook_errors.log
+.ctx_slim/
+# private planning draft: kept on disk, not part of the public repository
+docs/KERNO_Master_Mimari_ve_Uygulama_Anayasasi.md
+# secrets never enter the repository
+.env
+.env.*
+!.env.example
